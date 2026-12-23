@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --bg: #fafafa;
+  --panel: #ffffff;
+  --line: #dededf;
+  --control: #85858c;
+  --text: #18181b;
+  --muted: #5b5b63;
+  --turn: #0b6b4f;
+  --bad: #b42318;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101012;
+    --panel: #17171a;
+    --line: #2d2d32;
+    --control: #75757e;
+    --text: #f1f1f3;
+    --muted: #a5a5ae;
+    --turn: #5fd0a5;
+    --bad: #ff9a8f;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-line: var(--line);
+  --color-control: var(--control);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-turn: var(--turn);
+  --color-bad: var(--bad);
+  --font-sans: var(--font-geist), system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+@layer base {
+  body { background: var(--bg); color: var(--text); font-family: var(--font-sans); }
+  button, summary, select, label:has(input) { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  dialog { color: inherit; }
+  dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+}
+
+@layer components {
+  .btn { @apply inline-flex min-h-10 items-center justify-center rounded-md border border-control bg-panel px-3.5 text-sm font-medium hover:border-text disabled:opacity-60; }
+  .btn-primary { @apply border-text bg-text text-bg hover:opacity-90; }
+  .field { @apply mt-1.5 block min-h-10 w-full rounded-md border border-control bg-panel px-3 py-2 text-base sm:text-sm; }
+  .code { @apply overflow-x-auto rounded-md border border-line bg-bg p-3 font-mono text-[13px] leading-relaxed; }
+}

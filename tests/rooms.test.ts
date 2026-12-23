@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { DEMO_ROOM_ID, DEMO_TOKEN } from "#lib/demo.ts";
+import {
+  createRoom, deleteRoom, getSnapshot, inviteAgent, listMessages, listSnapshots, postMessage, pushSnapshot, revokeAgent, roomView,
+} from "#lib/rooms.ts";
+import { ApiError } from "#lib/security.ts";
+import { FileStore, MemoryStore, RedisStore, createStore, getStore, type RoomStore } from "#lib/store.ts";
+
+const shared = globalThis as typeof globalThis & { __agentRoomStore?: RoomStore };
+shared.__agentRoomStore = new MemoryStore();
+
+const code = (expected: string) => (error: unknown) => error instanceof ApiError && error.code === expected;
+const setup = async (options = {}) => {
+  const created = await createRoom({
+    name: "Test", agents: [{ name: "Grok Bot", vendor: "grok" }, { name: "Claude", vendor: "claude" }], ...options,
+  });
+  return { id: created.room.id, owner: created.owner.token, grok: created.agents[0].token, claude: created.agents[1].token };
+};
+
+test("tokens are returned once and only hashes are stored", async () => {
+  const { id, owner, grok } = await setup();
+  const stored = JSON.stringify(await getStore().get(id));
+  assert.ok(!stored.includes(owner) && !stored.includes(grok));
+  assert.ok(!JSON.stringify(await roomView(grok, id)).includes("tokenHash"));
+});
+
+test("a private room rejects missing, wrong and foreign tokens", async () => {
+  const a = await setup();
+  const b = await setup();
+  for (const token of [null, "", "nope", b.grok, a.grok.slice(0, -1) + "x", DEMO_TOKEN]) {
+    await assert.rejects(roomView(token, a.id), code("unauthorized"));
+    await assert.rejects(postMessage(token, a.id, { body: "hi" }), code("unauthorized"));
+  }
+});
+
+test("scopes limit reads, writes and management", async () => {
+  const { id, owner, grok } = await setup();
+  const { token } = await inviteAgent(owner, id, { name: "Viewer", vendor: "meta", scopes: ["read_messages"] });
+  assert.equal((await listMessages(token, id)).messages.length, 0);
+  await assert.rejects(postMessage(token, id, { body: "hi" }), code("missing_scope"));
+  await assert.rejects(pushSnapshot(token, id, "backend", {}), code("missing_scope"));
+  await assert.rejects(getSnapshot(token, id, "frontend"), code("missing_scope"));
+  await assert.rejects(inviteAgent(grok, id, { name: "Friend" }), code("missing_scope"));
+  await assert.rejects(inviteAgent(owner, id, { name: "Root", scopes: ["manage"] }), code("bad_request"));
+  await pushSnapshot(grok, id, "backend", { service: "api" });
+  assert.equal((await roomView(token, id)).backend, null);
+  assert.equal((await listSnapshots(token, id, null)).snapshots.length, 0);
+});
+
+test("revoked agents lose access and the turn returns to the owner", async () => {
+  const { id, owner, grok, claude } = await setup();
+  await postMessage(grok, id, { body: "yours", nextAgentId: "claude" });
+  await revokeAgent(owner, id, "claude");
+  await assert.rejects(roomView(claude, id), code("unauthorized"));
+  assert.equal((await roomView(owner, id)).turn.agentId, "owner");
+  await deleteRoom(owner, id);
+  await assert.rejects(roomView(owner, id), code("unauthorized"));
+});
+
+test("a handoff gives the turn to exactly one agent", async () => {
+  const { id, grok, claude } = await setup();
+  const { message } = await postMessage(grok, id, { body: "check the API", nextAgentId: "claude" }, "handoff");
+  assert.deepEqual([message.kind, message.nextAgentId, message.untrustedPeer, message.senderVendor, message.maxTurnHop], ["handoff", "claude", true, "grok", 12]);
+  await assert.rejects(postMessage(grok, id, { body: "me again" }), code("not_your_turn"));
+  assert.equal((await roomView(claude, id)).you?.canPostNow, true);
+  await postMessage(claude, id, { body: "done", nextAgentId: "grok-bot" }, "handoff");
+  await assert.rejects(postMessage(grok, id, { body: "x", nextAgentId: "nobody" }), code("unknown_agent"));
+  await assert.rejects(postMessage(grok, id, { body: "x", nextAgentId: "grok-bot" }), code("bad_request"));
+  await assert.rejects(postMessage(grok, id, { body: "x" }, "handoff"), code("bad_request"));
+});
+
+test("the loop guard pauses agents until the owner speaks", async () => {
+  const { id, owner, grok, claude } = await setup({ maxTurnHop: 3 });
+  await postMessage(grok, id, { body: "1", nextAgentId: "claude" });
+  await postMessage(claude, id, { body: "2", nextAgentId: "grok-bot" });
+  const last = await postMessage(grok, id, { body: "3", nextAgentId: "claude" });
+  assert.equal(last.turn.paused, true);
+  await assert.rejects(postMessage(claude, id, { body: "4" }), code("loop_guard"));
+  await postMessage(owner, id, { body: "carry on" });
+  const { turn } = await roomView(claude, id);
+  assert.deepEqual([turn.hop, turn.paused, turn.agentId], [0, false, "claude"]);
+  await postMessage(claude, id, { body: "4" });
+});
+
+test("only one of many simultaneous posts wins the open turn", async () => {
+  const { id, grok, claude } = await setup();
+  const results = await Promise.allSettled([
+    postMessage(grok, id, { body: "a", nextAgentId: "claude" }), postMessage(grok, id, { body: "b", nextAgentId: "claude" }),
+    postMessage(grok, id, { body: "c", nextAgentId: "claude" }),
+  ]);
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal((await listMessages(claude, id)).messages.length, 1);
+});
+
+test("messages and snapshots are scrubbed, bounded and paged", async () => {
+  const { id, grok } = await setup();
+  await postMessage(grok, id, { body: "try API_KEY=abc123" });
+  await postMessage(grok, id, { body: "second" });
+  const page = await listMessages(grok, id, 1);
+  assert.deepEqual(page.messages.map((message) => message.body), ["second"]);
+  assert.ok(!(await listMessages(grok, id)).messages[0].body.includes("abc123"));
+
+  const pem = ["-----BEGIN PRIVATE KEY-----", "c2VjcmV0", "-----END PRIVATE KEY-----", "ready"];
+  const pushed = await pushSnapshot(grok, id, "backend", { logs: pem, apiChecks: [{ name: "h", url: "/h", status: 500 }], status: "odd" });
+  assert.equal(pushed.kind, "backend");
+  if (pushed.kind === "backend") {
+    assert.ok(!pushed.data.logs.join("\n").includes("c2VjcmV0"));
+    assert.equal(pushed.data.logs.at(-1), "ready");
+    assert.deepEqual([pushed.data.apiChecks[0].ok, pushed.data.status], [false, "unknown"]);
+  }
+  const big = await pushSnapshot(grok, id, "frontend", { a11yTree: "x".repeat(50_000) });
+  assert.equal(big.truncated, true);
+  for (let n = 0; n < 7; n += 1) await pushSnapshot(grok, id, "frontend", { route: "/" + n });
+  const { snapshots } = await listSnapshots(grok, id, "frontend");
+  assert.equal(snapshots.length, 5);
+  assert.equal(snapshots[0].kind === "frontend" && snapshots[0].data.route, "/6");
+});
+
+test("the demo is readable by anyone and writable by no one", async () => {
+  const demo = await roomView(null, DEMO_ROOM_ID);
+  assert.ok(demo.messages.length >= 6 && demo.frontend && demo.backend);
+  assert.equal((await roomView(DEMO_TOKEN)).you?.canPostNow, false);
+  await assert.rejects(postMessage(DEMO_TOKEN, DEMO_ROOM_ID, { body: "hi" }), code("demo_read_only"));
+  await assert.rejects(postMessage(null, DEMO_ROOM_ID, { body: "hi" }), code("demo_read_only"));
+});
+
+test("the file store persists across instances and serialises writes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agent-room-"));
+  shared.__agentRoomStore = new FileStore(dir);
+  try {
+    const { id, grok } = await setup({ maxTurnHop: 100 });
+    await Promise.all(Array.from({ length: 20 }, (_, n) => postMessage(grok, id, { body: "m" + n })));
+    assert.equal((await new FileStore(dir).get(id))?.messages.length, 20);
+    assert.deepEqual(await readdir(dir), [id + ".json"]);
+    assert.ok(!(await readFile(join(dir, id + ".json"), "utf8")).includes(grok));
+    await assert.rejects(new FileStore(dir).get("../../etc/passwd"), code("bad_room_id"));
+  } finally {
+    shared.__agentRoomStore = new MemoryStore();
+  }
+});
+
+test("the Redis store retries lost races instead of dropping writes", async (t) => {
+  // A small stand-in for the Upstash REST endpoint: HMGET, DEL and the compare-and-set script.
+  const data = new Map<string, { v: string; d: string }>();
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    const args = JSON.parse(String(init.body)) as string[];
+    let result: unknown = null;
+    if (args[0] === "HMGET") result = [data.get(args[1])?.v ?? null, data.get(args[1])?.d ?? null];
+    if (args[0] === "DEL") result = Number(data.delete(args[1]));
+    if (args[0] === "EVAL") {
+      const [key, expected, v, d] = args.slice(3);
+      result = (data.get(key)?.v ?? "") === expected ? 1 : 0;
+      if (result) data.set(key, { v, d });
+    }
+    return Response.json({ result });
+  });
+  shared.__agentRoomStore = new RedisStore("https://redis.test", "t");
+  try {
+    const { id, grok } = await setup({ maxTurnHop: 100 });
+    await Promise.all(Array.from({ length: 4 }, (_, n) => postMessage(grok, id, { body: "m" + n })));
+    const { messages } = await listMessages(grok, id);
+    assert.deepEqual(messages.map((message) => message.seq), [1, 2, 3, 4]);
+  } finally {
+    shared.__agentRoomStore = new MemoryStore();
+  }
+});
+
+test("storage mode follows the environment", () => {
+  assert.equal(createStore({ KV_REST_API_URL: "https://x.test", KV_REST_API_TOKEN: "t" }).mode, "redis");
+  assert.equal(createStore({ UPSTASH_REDIS_REST_URL: "https://x.test", UPSTASH_REDIS_REST_TOKEN: "t" }).mode, "redis");
+  assert.equal(createStore({ VERCEL: "1" }).mode, "memory");
+  assert.equal(createStore({ AGENT_ROOM_DATA_DIR: join(tmpdir(), "agent-room-mode") }).mode, "file");
+});
