@@ -14,6 +14,9 @@ export interface RoomStore {
   /** Atomic read-modify-write. A throw inside the mutator aborts without saving. */
   update<T>(id: string, mutate: (room: Room) => T): Promise<T | null>;
   delete(id: string): Promise<void>;
+  /** Presence is kept apart from the room, so noting it never wakes agents that wait for a change. */
+  touch(id: string, agentId: string): Promise<void>;
+  seen(id: string): Promise<Record<string, string>>;
 }
 
 const MAX_MEMORY_ROOMS = 100;
@@ -32,22 +35,34 @@ function serialize(room: Room): string {
   return json;
 }
 
-export class MemoryStore implements RoomStore {
+/** Presence for single-process stores. It is only useful while fresh, so it is never written to disk. */
+class LocalPresence {
+  private rooms = new Map<string, Record<string, string>>();
+  async touch(id: string, agentId: string) {
+    this.rooms.set(id, { ...this.rooms.get(id), [agentId]: new Date().toISOString() });
+    if (this.rooms.size > 1000) this.rooms.delete(this.rooms.keys().next().value!);
+  }
+  async seen(id: string) {
+    return this.rooms.get(id) ?? {};
+  }
+}
+
+export class MemoryStore extends LocalPresence implements RoomStore {
   readonly mode = "memory" as const;
-  private rooms = new Map<string, string>();
+  private data = new Map<string, string>();
   private read(id: string) {
-    const json = this.rooms.get(id);
+    const json = this.data.get(id);
     return json ? (JSON.parse(json) as Room) : null;
   }
   async get(id: string) {
     return this.read(id);
   }
   async version(id: string) {
-    return this.rooms.get(id) ?? null;
+    return this.data.get(id) ?? null;
   }
   async create(room: Room) {
-    this.rooms.set(room.id, serialize(room));
-    if (this.rooms.size > MAX_MEMORY_ROOMS) this.rooms.delete(this.rooms.keys().next().value!);
+    this.data.set(room.id, serialize(room));
+    if (this.data.size > MAX_MEMORY_ROOMS) this.data.delete(this.data.keys().next().value!);
   }
   async update<T>(id: string, mutate: (room: Room) => T) {
     // No await between read and write: that gap would let two posts both win a turn.
@@ -55,21 +70,22 @@ export class MemoryStore implements RoomStore {
     if (!room) return null;
     const result = mutate(room);
     // Re-insert so eviction removes the least recently active room.
-    this.rooms.delete(id);
-    this.rooms.set(id, serialize(room));
+    this.data.delete(id);
+    this.data.set(id, serialize(room));
     return result;
   }
   async delete(id: string) {
-    this.rooms.delete(id);
+    this.data.delete(id);
   }
 }
 
 /** One JSON file per room. Safe for a single Node process, which is what dev and self-hosting use. */
-export class FileStore implements RoomStore {
+export class FileStore extends LocalPresence implements RoomStore {
   readonly mode = "file" as const;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly dir: string;
   constructor(dir: string) {
+    super();
     this.dir = dir;
   }
   private path(id: string) {
@@ -187,7 +203,18 @@ export class RedisStore implements RoomStore {
     throw new ApiError(409, "conflict", "The room is busy. Read the latest state and retry.");
   }
   async delete(id: string) {
-    await this.command(["DEL", this.key(id)]);
+    await this.command(["DEL", this.key(id), this.key(id) + ":seen"]);
+  }
+  async touch(id: string, agentId: string) {
+    const key = this.key(id) + ":seen";
+    await this.command(["EVAL", "redis.call('HSET', KEYS[1], ARGV[1], ARGV[2]) return redis.call('EXPIRE', KEYS[1], ARGV[3])",
+      "1", key, agentId, new Date().toISOString(), String(ROOM_TTL_SECONDS)]);
+  }
+  async seen(id: string) {
+    const flat = ((await this.command(["HGETALL", this.key(id) + ":seen"])) ?? []) as string[];
+    const result: Record<string, string> = {};
+    for (let i = 0; i + 1 < flat.length; i += 2) result[flat[i]] = flat[i + 1];
+    return result;
   }
 }
 

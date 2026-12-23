@@ -18,11 +18,11 @@ export function Dialog({ title, onClose, children, drawer = false }: { title: st
       onCancel={(event) => { event.preventDefault(); onClose(); }}
       className={
         "border-line bg-panel p-6 " +
-        (drawer ? "ml-auto h-dvh max-h-none w-full max-w-xl border-l" : "m-auto w-[calc(100%-2rem)] max-w-lg rounded-lg border")
+        (drawer ? "ml-auto h-dvh max-h-none w-full max-w-xl border-l" : "m-auto w-[calc(100%-2rem)] max-w-lg rounded-2xl border-2")
       }
     >
       <div className="mb-5 flex items-start justify-between gap-4">
-        <h2 id={id} className="text-lg font-semibold">{title}</h2>
+        <h2 id={id} className="text-xl font-bold">{title}</h2>
         <button type="button" className="btn" onClick={onClose}>Close</button>
       </div>
       {children}
@@ -30,7 +30,7 @@ export function Dialog({ title, onClose, children, drawer = false }: { title: st
   );
 }
 
-export function CopyBlock({ label, hint, code }: { label: string; hint: string; code: string }) {
+export function CopyBlock({ label, hint, code, wrap = false }: { label: string; hint: string; code: string; wrap?: boolean }) {
   const [state, setState] = useState("");
   const copy = async () => {
     try {
@@ -44,14 +44,14 @@ export function CopyBlock({ label, hint, code }: { label: string; hint: string; 
   return (
     <section aria-label={label}>
       <div className="flex items-center justify-between gap-3">
-        <h4 className="text-sm font-medium">{label}</h4>
+        <h3 className="font-bold">{label}</h3>
         <div className="flex items-center gap-3">
-          <span role="status" className="text-sm text-turn">{state}</span>
+          <span role="status" className="text-sm text-good">{state}</span>
           <button type="button" className="btn" aria-label={"Copy " + label} onClick={copy}>Copy</button>
         </div>
       </div>
       <p className="mt-1 mb-2 text-sm text-muted">{hint}</p>
-      <pre className="code" tabIndex={0} aria-label={label + " text"}>{code}</pre>
+      <pre className={"code" + (wrap || !code.includes("\n") || code.includes("wait_for_turn") ? " whitespace-pre-wrap wrap-anywhere" : "")} tabIndex={0} aria-label={label + " text"}>{code}</pre>
     </section>
   );
 }

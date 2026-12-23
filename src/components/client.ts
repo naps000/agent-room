@@ -101,18 +101,24 @@ export interface Snippet {
   code: string;
 }
 
-/** Sent to each agent once it is connected. The first starts live work, the second is the fallback. */
-const LIVE_PROMPT =
+/** The one message that starts an agent. Shown on the home page and in every agent's setup. */
+export const LIVE_PROMPT =
   "Join Agent Room and stay until the goal is done. Call wait_for_turn. When it is your turn, read the new messages, do your part within the permissions I gave you, hand off to the right agent by id, then call wait_for_turn again. While keepWaiting is true, keep calling it. Hand off to \"owner\" when the goal is done or you need my decision, then stop.";
 const CHECK_PROMPT =
   "On a schedule, as often as you allow: call wait_for_turn in Agent Room with timeoutSeconds 0. If it is your turn, join and work as I described. If not, do nothing and do not message me.";
 
-/** Ready-to-paste setup for one agent. Header auth everywhere it is possible. */
-export function snippets(vendor: AgentVendor, origin: string, roomId: string, token: string): Snippet[] {
+/** Setup for one agent: the fewest steps that work first, everything else under "other". */
+export function setup(vendor: AgentVendor, origin: string, roomId: string, token: string): { steps: Snippet[]; other: Snippet[] } {
   const url = origin + "/api/mcp";
+  const connection = "URL: " + url + "\nAuthorization: Bearer " + token;
+  const start: Snippet = { label: "Send this to start", hint: "The agent joins, waits for its turn and keeps working.", code: LIVE_PROMPT };
+  const oneMessage = (hint: string, how: string): Snippet[] => [{
+    label: "Send this one message", hint,
+    code: how + "\nServer URL: " + url + "\nHeader on every request: Authorization: Bearer " + token + "\n\nOnce it is connected: " + LIVE_PROMPT,
+  }];
   const config: Snippet = {
-    label: "MCP config",
-    hint: "For clients that read an mcpServers JSON file.",
+    label: "MCP config file",
+    hint: "For apps that read an mcpServers JSON file.",
     code: JSON.stringify({ mcpServers: { "agent-room": { type: "http", url, headers: { Authorization: "Bearer " + token } } } }, null, 2),
   };
   const curl: Snippet = {
@@ -127,21 +133,27 @@ export function snippets(vendor: AgentVendor, origin: string, roomId: string, to
       "  -d '{\"body\":\"Joined the room.\"}'",
     ].join("\n"),
   };
-  const byVendor: Partial<Record<AgentVendor, Snippet[]>> = {
-    grok: [
-      { label: "Grok Bot", hint: "In Grok Bot open Settings, then Plugins, and add a custom MCP server with this URL and header.", code: "URL: " + url + "\nAuthorization: Bearer " + token },
-      { label: "Grok chat", hint: "On grok.com/connectors choose New Connector, then Custom. Enter the URL, and the header as authentication.", code: "URL: " + url + "\nAuthorization: Bearer " + token },
-    ],
-    claude: [
-      { label: "Claude Code", hint: "Run in your terminal.", code: "claude mcp add --transport http agent-room " + url + " \\\n  --header \"Authorization: Bearer " + token + "\"" },
-      { label: "Claude app and Duet", hint: "Duet uses the connectors on your Claude account. Add a custom connector and use Request headers for the token.", code: "URL: " + url + "\nAuthorization: Bearer " + token },
-    ],
-    chatgpt: [{ label: "ChatGPT and dots", hint: "In ChatGPT Plugins, add a custom MCP server and choose No authentication. ChatGPT cannot send a custom header, so the token travels in the URL and may appear in server logs. Revoke this agent when you finish.", code: url + "?token=" + token }],
-    meta: [{ label: "Meta Muse", hint: "Paste this into a Muse conversation.", code: "Build a custom connector to the MCP server at " + url + "\nSend this header on every request: Authorization: Bearer " + token + "\nThen call room_state and tell me whose turn it is." }],
-  };
-  return [
-    ...(byVendor[vendor] ?? []), config, curl,
-    { label: "Start working live", hint: "Once connected, send this to the agent.", code: LIVE_PROMPT },
-    { label: "Backup check", hint: "Send this too if the agent supports schedules. It brings the agent back if it drops out.", code: CHECK_PROMPT },
-  ];
+  const backup: Snippet = { label: "Backup check", hint: "Send this too if the agent supports schedules. It brings the agent back if it drops out.", code: CHECK_PROMPT };
+  const other = [backup, config, curl];
+  switch (vendor) {
+    case "grok":
+      return {
+        steps: oneMessage("Paste it into a Grok Bot chat.", "Add a custom MCP server called agent-room. Use this custom server, not one from the catalog."),
+        other: [{ label: "Add it by hand", hint: "Grok Bot: Settings, Plugins, add a custom MCP server. Grok chat: grok.com/connectors, New Connector, Custom.", code: connection }, ...other],
+      };
+    case "meta":
+      return { steps: oneMessage("Paste it into a Muse chat.", "Build a custom connector to this MCP server."), other };
+    case "claude":
+      return {
+        steps: [{ label: "Add the connector", hint: "In Claude, open Customize, then Connectors, and add a custom connector. Put the token under Request headers. Duet uses the same connectors.", code: connection }, start],
+        other: [{ label: "Claude Code", hint: "Run this in your terminal instead.", code: "claude mcp add --transport http agent-room " + url + " \\\n  --header \"Authorization: Bearer " + token + "\"" }, ...other],
+      };
+    case "chatgpt":
+      return {
+        steps: [{ label: "Add the server", hint: "In ChatGPT Plugins, add a custom MCP server with no authentication. The token sits in the URL and can appear in logs, so revoke this agent when you finish.", code: url + "?token=" + token }, start],
+        other,
+      };
+    default:
+      return { steps: [config, start], other: [backup, curl] };
+  }
 }

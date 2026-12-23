@@ -3,6 +3,7 @@ import { DEMO_ROOM_ID, demoRoom } from "./demo.ts";
 import {
   ApiError, findAgent, hashToken, newRoomId, newToken, rateLimit, requireScope, roomIdFromToken, scrubText, scrubValue, unauthorized,
 } from "./security.ts";
+import { notifyOwner } from "./notify.ts";
 import { getStore } from "./store.ts";
 import {
   AGENT_SCOPES, SERVICE_STATUSES, VENDORS,
@@ -45,6 +46,17 @@ interface Access {
   agent: Agent | null;
 }
 
+/** Note that an agent called in. Best effort, and at most every 20 seconds per agent. */
+const touched = new Map<string, number>();
+async function touch(room: Room, agent: Agent) {
+  if (agent.id === OWNER_ID) return;
+  const key = room.id + ":" + agent.id;
+  if (Date.now() - (touched.get(key) ?? 0) < 20_000) return;
+  if (touched.size > 5000) touched.clear();
+  touched.set(key, Date.now());
+  await getStore().touch(room.id, agent.id).catch(() => undefined);
+}
+
 /** Resolve a token to its room. The demo room is also readable with no token at all. */
 export async function access(token: string | null, roomId?: string): Promise<Access> {
   const id = roomId ?? (token ? roomIdFromToken(token) : null);
@@ -59,6 +71,7 @@ export async function access(token: string | null, roomId?: string): Promise<Acc
   const room = await getStore().get(id);
   const agent = room && findAgent(room, token);
   if (!room || !agent) throw unauthorized();
+  await touch(room, agent);
   return { room, agent };
 }
 
@@ -78,9 +91,11 @@ async function change<T>(token: string | null, roomId: string | undefined, scope
     requireScope(agent, scope);
     const value = mutate(room, agent);
     room.updatedAt = new Date().toISOString();
-    return { value };
+    return { value, room, agent };
   });
   if (!result) throw unauthorized();
+  await touch(result.room, result.agent);
+  if (result.agent.id !== OWNER_ID && (scope === "write_messages" || scope === "handoff")) await notifyOwner(result.room);
   return result.value;
 }
 
@@ -165,7 +180,7 @@ const canPost = (room: Room, agent: Agent) =>
     ((agent.scopes.includes("write_messages") || agent.scopes.includes("handoff")) &&
       !room.turn.paused && (room.turn.agentId === null || room.turn.agentId === agent.id)));
 
-function view({ room, agent }: Access): RoomView {
+function view({ room, agent }: Access, seen: Record<string, string> = {}): RoomView {
   const can = (scope: Scope) => !agent || agent.scopes.includes(scope);
   return {
     id: room.id, name: room.name, goal: room.goal, isDemo: room.isDemo, createdAt: room.createdAt, updatedAt: room.updatedAt,
@@ -175,10 +190,13 @@ function view({ room, agent }: Access): RoomView {
     frontend: can("read_frontend") ? latest(room, "frontend") : null,
     backend: can("read_backend") ? latest(room, "backend") : null,
     you: agent ? { id: agent.id, scopes: agent.scopes, canPostNow: canPost(room, agent) } : null,
-    storage: getStore().mode,
+    storage: getStore().mode, seen,
   };
 }
-export const roomView = async (token: string | null, roomId?: string) => view(await access(token, roomId));
+export async function roomView(token: string | null, roomId?: string) {
+  const found = await access(token, roomId);
+  return view(found, found.room.isDemo ? {} : await getStore().seen(found.room.id).catch(() => ({})));
+}
 
 /* ---------- messages and turns ---------- */
 
@@ -303,7 +321,9 @@ export async function waitForTurn(token: string | null, roomId: string | undefin
   const canRead = agent!.scopes.includes("read_messages");
   const thread = status !== "waiting" && canRead ? await listMessages(token, roomId, options.after ?? 0, 50) : null;
   const next = {
-    your_turn: "Do your part now, hand off to a named agent, then call wait_for_turn again.",
+    your_turn: last?.agentId === agent!.id
+      ? "You posted but still hold the turn, so nobody else can speak. Call handoff_turn now with the next agent's id, or \"owner\" if the goal is done."
+      : "Do your part now, hand off to a named agent, then call wait_for_turn again.",
     open: "Nobody holds the turn. Post if you have something to add, and hand off by name.",
     paused: "The room is paused until the owner posts. Stop and tell your user.",
     waiting: keepWaiting

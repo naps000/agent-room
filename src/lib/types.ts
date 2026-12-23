@@ -120,6 +120,8 @@ export interface RoomView {
   /** The caller. null for anonymous viewers of the public demo. */
   you: { id: string; scopes: Scope[]; canPostNow: boolean } | null;
   storage: StorageMode;
+  /** When each agent last called the server, by agent id. Missing means never. */
+  seen: Record<string, string>;
 }
 export interface MintedAgent {
   agent: PublicAgent;

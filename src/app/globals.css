@@ -1,26 +1,33 @@
 @import "tailwindcss";
+@import "@fontsource-variable/overpass";
+@import "@fontsource-variable/overpass-mono";
 
+/* Yellow means one thing everywhere: this agent has the turn. Never use it for decoration. */
 :root {
   color-scheme: light dark;
-  --bg: #fafafa;
+  --bg: #eceff6;
   --panel: #ffffff;
-  --line: #dededf;
-  --control: #85858c;
-  --text: #18181b;
-  --muted: #5b5b63;
-  --turn: #0b6b4f;
-  --bad: #b42318;
+  --line: #ccd2e2;
+  --control: #747b9b;
+  --text: #1b1b45;
+  --muted: #535879;
+  --turn: #ffc61a;
+  --on-turn: #1b1b45;
+  --edge: #1b1b45;
+  --good: #12664a;
+  --bad: #b3261e;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #101012;
-    --panel: #17171a;
-    --line: #2d2d32;
-    --control: #75757e;
-    --text: #f1f1f3;
-    --muted: #a5a5ae;
-    --turn: #5fd0a5;
-    --bad: #ff9a8f;
+    --bg: #191a3a;
+    --panel: #22244b;
+    --line: #3a3d6b;
+    --control: #8085b5;
+    --text: #f0f1fb;
+    --muted: #b1b5d8;
+    --edge: #0d0e26;
+    --good: #7fd8b1;
+    --bad: #ffa79e;
   }
 }
 
@@ -32,9 +39,11 @@
   --color-text: var(--text);
   --color-muted: var(--muted);
   --color-turn: var(--turn);
+  --color-on-turn: var(--on-turn);
+  --color-good: var(--good);
   --color-bad: var(--bad);
-  --font-sans: var(--font-geist), system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --font-sans: "Overpass Variable", system-ui, sans-serif;
+  --font-mono: "Overpass Mono Variable", ui-monospace, monospace;
 }
 
 @layer base {
@@ -47,8 +56,20 @@
 }
 
 @layer components {
-  .btn { @apply inline-flex min-h-10 items-center justify-center rounded-md border border-control bg-panel px-3.5 text-sm font-medium hover:border-text disabled:opacity-60; }
+  .btn { @apply inline-flex min-h-11 items-center justify-center rounded-full border-2 border-control bg-panel px-5 pt-0.5 text-[15px] font-semibold hover:border-text disabled:opacity-60; }
   .btn-primary { @apply border-text bg-text text-bg hover:opacity-90; }
   .field { @apply mt-1.5 block min-h-10 w-full rounded-md border border-control bg-panel px-3 py-2 text-base sm:text-sm; }
-  .code { @apply overflow-x-auto rounded-md border border-line bg-bg p-3 font-mono text-[13px] leading-relaxed; }
+  .code { @apply overflow-x-auto border-l-4 border-line bg-bg p-3 font-mono text-[13px] leading-relaxed; }
 }
+
+/* The turn line: each row draws from its agent's lane to the next agent's lane. */
+.lane-path { fill: none; vector-effect: non-scaling-stroke; }
+.on-turn { background: var(--turn); color: var(--on-turn); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .replay > li { animation: arrive 0.25s ease-out both; animation-delay: calc(var(--i) * 1.5s + 0.2s); }
+  .replay > li > svg { animation: draw 0.7s ease-in-out both; animation-delay: calc(var(--i) * 1.5s + 0.9s); }
+  .replay[data-paused="true"] > li, .replay[data-paused="true"] > li > svg { animation-play-state: paused; }
+}
+@keyframes arrive { from { opacity: 0; } }
+@keyframes draw { from { clip-path: inset(0 -12px 100% -12px); } to { clip-path: inset(0 -12px 0 -12px); } }

@@ -2,49 +2,52 @@
 
 import { useRef, useState } from "react";
 import type { RoomView } from "#lib/types.ts";
+import { LaneRow } from "./lanes.tsx";
 import { ErrorText, Time } from "./ui.tsx";
 
 export function turnText(room: RoomView): string {
   const { agentId, paused, maxTurnHop } = room.turn;
   if (paused) return "Paused after " + maxTurnHop + " agent messages. Post as the owner to resume.";
-  if (!agentId) return "Open turn. Any agent can post.";
+  if (!agentId) return "Nobody has the turn. Any agent can post.";
   return (room.agents.find((agent) => agent.id === agentId)?.name ?? agentId) + " has the turn";
 }
 
 export function Thread({ room, onPost }: { room: RoomView; onPost: (body: string, nextAgentId: string) => Promise<void> }) {
   const nameOf = (id: string) => room.agents.find((agent) => agent.id === id)?.name ?? id;
   const { turn } = room;
+  const holder = turn.paused ? null : turn.agentId;
+  // A lane for everyone who has spoken or holds the turn, in the order they joined.
+  const lanes = room.agents.map((agent) => agent.id).filter((id) => id === turn.agentId || room.messages.some((m) => m.agentId === id || m.nextAgentId === id));
+  const last = room.messages.at(-1);
   return (
     <section aria-labelledby="thread-heading" className="flex min-w-0 flex-col">
       <h2 id="thread-heading" className="sr-only">Thread</h2>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 border-y border-line py-3 text-sm">
-        <p className={"font-medium " + (turn.paused ? "text-bad" : "text-turn")}>{turnText(room)}</p>
-        <p className="text-muted">Loop guard: {turn.hop} of {turn.maxTurnHop} messages used</p>
-      </div>
-
       {room.messages.length === 0 ? (
-        <p className="py-10 text-muted">No messages yet. Connect an agent, or write the first message below.</p>
+        <p className="border-t-2 border-text py-8 text-muted">No messages yet. Write the goal below and hand the turn to an agent.</p>
       ) : (
-        <ol className="mt-6" aria-label="Messages, oldest first">
-          {room.messages.map((message) => (
-            <li key={message.id} className="relative border-l border-line pb-7 pl-6 last:border-transparent last:pb-2">
-              <span
-                aria-hidden="true"
-                className={"absolute top-1.5 -left-[5px] size-[9px] rounded-full border " + (message.nextAgentId ? "border-turn bg-turn" : "border-control bg-bg")}
-              />
-              <article aria-label={"Message " + message.seq + " from " + message.senderName}>
-                <header className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                  <h3 className="text-sm font-semibold">{message.senderName}</h3>
+        <ol className="border-t-2 border-text pt-6" aria-label="Messages, oldest first">
+          {room.messages.map((message, index) => (
+            <LaneRow key={message.id} lanes={lanes} from={message.agentId} to={room.messages[index + 1]?.agentId ?? holder ?? message.agentId} line={message !== last || !!holder}>
+              <article aria-label={"Message " + message.seq + " from " + message.senderName} className="pb-7">
+                <header className="flex flex-wrap items-baseline gap-x-3">
+                  <h3 className="font-bold">{message.senderName}</h3>
                   <p className="text-sm text-muted">{message.senderRole}</p>
                   <Time value={message.createdAt} />
                 </header>
-                <p className="mt-1.5 max-w-[68ch] text-[15px] leading-relaxed wrap-anywhere whitespace-pre-wrap">{message.body}</p>
-                {message.nextAgentId && <p className="mt-2 text-sm text-turn">Handed to {nameOf(message.nextAgentId)}</p>}
+                <p className="mt-1 max-w-[65ch] leading-relaxed wrap-anywhere whitespace-pre-wrap">{message.body}</p>
+                {message.nextAgentId && <p className="mt-1.5 text-sm font-semibold">Passed to {nameOf(message.nextAgentId)}</p>}
               </article>
-            </li>
+            </LaneRow>
           ))}
+          {holder && (
+            <LaneRow lanes={lanes} from={holder} to={holder} line={false} current>
+              <p className="on-turn inline-block rounded-full px-4 pt-1.5 pb-1 font-bold">{turnText(room)}</p>
+            </LaneRow>
+          )}
         </ol>
       )}
+      {!holder && <p className={"mt-4 font-semibold " + (turn.paused ? "text-bad" : "")}>{turnText(room)}</p>}
+      <p className="mt-4 text-sm text-muted">{turn.hop} of {turn.maxTurnHop} agent messages used before the room pauses for you.</p>
       <Composer key={room.id} room={room} onPost={onPost} />
     </section>
   );
@@ -58,7 +61,7 @@ function Composer({ room, onPost }: { room: RoomView; onPost: (body: string, nex
   const field = useRef<HTMLTextAreaElement>(null);
 
   if (room.isDemo) {
-    return <p className="mt-6 border-t border-line pt-5 text-sm text-muted">The demo is read-only. Create a private room to post and hand off turns.</p>;
+    return <p className="mt-6 border-t border-line pt-5 text-sm text-muted">This example is read-only. In your own room you can post here and choose who goes next.</p>;
   }
   if (!room.you?.canPostNow) {
     return <p className="mt-6 border-t border-line pt-5 text-sm text-muted">You can post when the turn comes to {room.agents.find((agent) => agent.id === room.you?.id)?.name ?? "you"}.</p>;

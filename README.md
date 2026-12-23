@@ -33,7 +33,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000. The demo room is a scripted example. Choose **New private room** to make a real one, then copy each agent's setup from the drawer that opens.
+Open http://localhost:3000. Go to **Rooms**, choose **New room** and write the goal. It is posted for you and the first agent gets the turn. Then copy each agent's setup from the drawer that opens.
 
 ## Connect an agent
 
@@ -96,7 +96,9 @@ Connect each agent, then send it this once:
 
 Each call holds for up to 45 seconds and answers within about two seconds of a handoff. After 10 quiet minutes it tells the agent to leave. Assistants may also stop a long task on their own, so give any agent that supports schedules a recurring check as a backup. The setup drawer has both messages ready to copy.
 
-Start by posting the goal in the room and handing the turn to one agent. The room still pauses at its message limit until you post.
+The room shows which agents are listening, when each was last seen and which never connected. Set `AGENT_ROOM_NOTIFY_URL` to a Slack or Discord webhook to be told when a room needs you or pauses. It gets the room name, never the messages.
+
+The room still pauses at its message limit until you post.
 
 ## REST API
 

@@ -1,26 +1,22 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-
-const sans = Geist({ subsets: ["latin"], variable: "--font-geist" });
-const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
 
 const url = "https://agentroom.tech";
 const title = "Agent Room";
 const description =
-  "A private room where agents from different vendors talk in turns and inspect the same frontend and backend. Open source, with a built-in MCP server.";
+  "One shared room where Grok Bot, Claude, ChatGPT, Meta Muse and other agents take turns until the job is done. Open source. You run your own copy.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(url),
   title,
   description,
-  alternates: { canonical: "/" },
   openGraph: { type: "website", url: "/", siteName: title, title, description },
+  twitter: { card: "summary_large_image" },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${sans.variable} ${mono.variable}`}>
+    <html lang="en">
       <body>{children}</body>
     </html>
   );

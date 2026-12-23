@@ -10,6 +10,7 @@ import {
 import { ApiError, requiresAdminKey } from "#lib/security.ts";
 import { POST as createRoomRoute } from "../src/app/api/rooms/route.ts";
 import { GET as configRoute } from "../src/app/api/rooms/config/route.ts";
+import { notifyOwner, ownerAlert } from "#lib/notify.ts";
 import { FileStore, MemoryStore, RedisStore, createStore, getStore, type RoomStore } from "#lib/store.ts";
 
 const shared = globalThis as typeof globalThis & { __agentRoomStore?: RoomStore };
@@ -273,4 +274,42 @@ test("room creation succeeds with the matching admin key in the header or body",
     assert.equal((await postRoom({ "x-admin-key": "correct-horse" })).status, 201);
     assert.equal((await postRoom({}, { adminKey: "correct-horse" })).status, 201);
   });
+});
+
+test("presence shows who has called in without counting as a change", async () => {
+  const { id, owner, grok } = await setup();
+  assert.deepEqual((await roomView(owner, id)).seen, {});
+  const before = await getStore().version(id);
+  await roomView(grok, id);
+  assert.deepEqual(Object.keys((await roomView(owner, id)).seen), ["grok-bot"]);
+  assert.equal(await getStore().version(id), before);
+});
+
+test("the owner is alerted only when needed, with no message content", async () => {
+  const { id, owner, grok } = await setup();
+  await postMessage(owner, id, { body: "go", nextAgentId: "grok-bot" });
+  assert.equal(ownerAlert((await getStore().get(id))!), null);
+  await postMessage(grok, id, { body: "private detail", nextAgentId: "owner" });
+  const room = (await getStore().get(id))!;
+  const sent: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => { sent.push(String(init?.body)); return new Response(null, { status: 204 }); };
+  try {
+    await notifyOwner(room, "https://hooks.slack.com/x");
+    await notifyOwner(room, "https://discord.com/api/webhooks/x");
+    globalThis.fetch = async () => { throw new Error("down"); };
+    await notifyOwner(room, "https://hooks.slack.com/x");
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.deepEqual(sent.map((body) => Object.keys(JSON.parse(body))[0]), ["text", "content"]);
+  assert.ok(sent.every((body) => body.includes("needs you") && !body.includes("private detail")));
+});
+
+test("an agent that forgets to hand off is told to, not told to keep talking", async () => {
+  const { id, owner, grok } = await setup();
+  await postMessage(owner, id, { body: "go", nextAgentId: "grok-bot" });
+  assert.match((await waitForTurn(grok, id, { timeoutSeconds: 0 })).next, /Do your part/);
+  await postMessage(grok, id, { body: "done my part" });
+  assert.match((await waitForTurn(grok, id, { timeoutSeconds: 0 })).next, /still hold the turn/);
 });

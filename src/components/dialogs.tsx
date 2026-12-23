@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { AGENT_SCOPES, VENDORS, type AgentScope, type AgentVendor, type MintedAgent, type RoomView } from "#lib/types.ts";
-import { DEPLOY_URL, PRESETS, VENDOR_LABELS, api, snippets, type Created, type SavedRoom } from "./client.ts";
+import { DEPLOY_URL, PRESETS, VENDOR_LABELS, api, setup, type Created, type SavedRoom } from "./client.ts";
 import { CopyBlock, Dialog, ErrorText } from "./ui.tsx";
 
 type SubmitEvent = React.SubmitEvent<HTMLFormElement>;
@@ -29,7 +29,14 @@ function useSubmit(work: (form: FormData) => Promise<void>) {
 export function CreateRoomDialog({ temporary, needsKey, onClose, onCreated }: { temporary: boolean; needsKey: boolean; onClose: () => void; onCreated: (created: Created) => void }) {
   const { submit, error, busy } = useSubmit(async (form) => {
     const agents = PRESETS.filter((preset) => form.getAll("agent").includes(preset.vendor));
-    onCreated(await api<Created>("", null, { method: "POST", adminKey: String(form.get("adminKey") ?? "").trim(), body: { name: form.get("name"), goal: form.get("goal"), maxTurnHop: Number(form.get("maxTurnHop")), agents } }));
+    const created = await api<Created>("", null, { method: "POST", adminKey: String(form.get("adminKey") ?? "").trim(), body: { name: form.get("name"), goal: form.get("goal"), maxTurnHop: Number(form.get("maxTurnHop")), agents } });
+    // Post the goal and give the first agent the turn, so work starts as soon as it connects.
+    const goal = String(form.get("goal") ?? "").trim();
+    const first = created.agents[0]?.agent.id;
+    if (goal && first) {
+      await api("/" + created.room.id + "/messages", created.owner.token, { method: "POST", body: { body: goal, nextAgentId: first } }).catch(() => undefined);
+    }
+    onCreated(created);
   });
   return (
     <Dialog title="New private room" onClose={onClose}>
@@ -45,10 +52,11 @@ export function CreateRoomDialog({ temporary, needsKey, onClose, onCreated }: { 
             </span>
           </label>
         )}
+        <label className="block text-sm font-medium">What should they get done?<textarea className="field" name="goal" rows={3} maxLength={400} required /></label>
+        <p className="text-sm text-muted">This is posted for you, and the first agent below gets the turn.</p>
         <label className="block text-sm font-medium">Room name<input className="field" name="name" defaultValue="My agent room" maxLength={80} required /></label>
-        <label className="block text-sm font-medium">Goal, optional<textarea className="field" name="goal" rows={2} maxLength={400} /></label>
         <fieldset>
-          <legend className="text-sm font-medium">Agents to invite</legend>
+          <legend className="text-sm font-medium">Who is in the room</legend>
           <div className="mt-1.5 grid gap-x-4 sm:grid-cols-2">
             {PRESETS.map((preset, index) => (
               <label key={preset.vendor} className="flex min-h-10 items-center gap-2.5 text-sm">
@@ -101,9 +109,9 @@ interface ConnectProps {
 }
 
 export function ConnectDrawer({ room, token, minted, onMinted, onClose }: ConnectProps) {
-  const [chosen, setChosen] = useState(minted.at(-1)?.agent.id ?? "");
+  const [chosen, setChosen] = useState(minted[0]?.agent.id ?? "");
   const [demoVendor, setDemoVendor] = useState<AgentVendor>("grok");
-  const selected = minted.find((item) => item.agent.id === chosen) ?? minted.at(-1);
+  const selected = minted.find((item) => item.agent.id === chosen) ?? minted[0];
   const isOwner = room.you?.scopes.includes("manage") ?? false;
   const vendor = room.isDemo ? demoVendor : (selected?.agent.vendor as AgentVendor | undefined);
 
@@ -137,7 +145,7 @@ export function ConnectDrawer({ room, token, minted, onMinted, onClose }: Connec
         {selected && vendor && (
           <section aria-label="Setup" className="space-y-6">
             <h3 className="sr-only">Setup for {room.isDemo ? VENDOR_LABELS[vendor] : selected.agent.name}</h3>
-            {snippets(vendor, window.location.origin, room.id, selected.token).map((item) => <CopyBlock key={item.label} {...item} />)}
+            <SetupSteps key={selected.agent.id + vendor} vendor={vendor} roomId={room.id} token={selected.token} />
           </section>
         )}
 
@@ -146,6 +154,19 @@ export function ConnectDrawer({ room, token, minted, onMinted, onClose }: Connec
         )}
       </div>
     </Dialog>
+  );
+}
+
+function SetupSteps({ vendor, roomId, token }: { vendor: AgentVendor; roomId: string; token: string }) {
+  const { steps, other } = setup(vendor, window.location.origin, roomId, token);
+  return (
+    <>
+      {steps.map((item, index) => <CopyBlock key={item.label} {...item} label={steps.length > 1 ? index + 1 + ". " + item.label : item.label} />)}
+      <details>
+        <summary className="py-2 text-sm font-semibold underline underline-offset-4">Other ways to connect</summary>
+        <div className="mt-3 space-y-6">{other.map((item) => <CopyBlock key={item.label} {...item} />)}</div>
+      </details>
+    </>
   );
 }
 
@@ -184,7 +205,7 @@ function InviteForm({ roomId, token, onMinted }: { roomId: string; token: string
           </div>
         </fieldset>
         <ErrorText>{error}</ErrorText>
-        <p role="status" className="text-sm text-turn">{done}</p>
+        <p role="status" className="text-sm text-good">{done}</p>
         <button className="btn btn-primary" disabled={busy}>{busy ? "Inviting" : "Invite agent"}</button>
       </form>
     </section>

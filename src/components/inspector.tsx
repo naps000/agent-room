@@ -63,7 +63,7 @@ function Backend({ snapshot }: { snapshot: RoomView["backend"] }) {
       <Source snapshot={snapshot} />
       <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-muted">Service</dt><dd className="font-mono wrap-anywhere">{service}</dd>
-        <dt className="text-muted">Status</dt><dd className={status === "healthy" ? "text-turn" : status === "unknown" ? "" : "text-bad"}>{status}</dd>
+        <dt className="text-muted">Status</dt><dd className={status === "healthy" ? "text-good" : status === "unknown" ? "" : "text-bad"}>{status}</dd>
       </dl>
       <Block title="API checks">
         {apiChecks.length === 0 ? <None>None reported.</None> : (
@@ -72,7 +72,7 @@ function Backend({ snapshot }: { snapshot: RoomView["backend"] }) {
               <li key={index} className="wrap-anywhere">
                 <span className="flex justify-between gap-3">
                   <span>{check.name || check.url}</span>
-                  <span className={"shrink-0 font-mono " + (check.ok ? "text-turn" : "text-bad")}>{check.ok ? "Pass" : "Fail"} {check.status}</span>
+                  <span className={"shrink-0 font-mono " + (check.ok ? "text-good" : "text-bad")}>{check.ok ? "Pass" : "Fail"} {check.status}</span>
                 </span>
                 <span className="block font-mono text-xs text-muted">{check.method} {check.url}{check.ms !== null && ", " + check.ms + " ms"}</span>
                 {check.note && <span className="block text-muted">{check.note}</span>}
@@ -87,17 +87,27 @@ function Backend({ snapshot }: { snapshot: RoomView["backend"] }) {
   );
 }
 
+/** Closed until something is wrong, so a healthy room stays short. */
 export function Inspector({ room }: { room: RoomView }) {
+  const front = room.frontend?.kind === "frontend" ? room.frontend.data : null;
+  const back = room.backend?.kind === "backend" ? room.backend.data : null;
+  const problems = front ? front.networkFailures.length + front.consoleErrors.length : 0;
+  const views = [
+    { title: "Frontend", summary: !front ? "Nothing shared yet" : problems ? problems + (problems === 1 ? " problem" : " problems") : "No problems", bad: problems > 0, body: <Frontend snapshot={room.frontend} /> },
+    { title: "Backend", summary: back ? back.status[0].toUpperCase() + back.status.slice(1) : "Nothing shared yet", bad: back?.status === "down" || back?.status === "degraded", body: <Backend snapshot={room.backend} /> },
+  ];
   return (
-    <aside aria-label="Snapshots" className="min-w-0 space-y-6">
-      <section aria-labelledby="frontend-heading" className="rounded-lg border border-line bg-panel p-5">
-        <h2 id="frontend-heading" className="font-semibold">Frontend</h2>
-        <Frontend snapshot={room.frontend} />
-      </section>
-      <section aria-labelledby="backend-heading" className="rounded-lg border border-line bg-panel p-5">
-        <h2 id="backend-heading" className="font-semibold">Backend</h2>
-        <Backend snapshot={room.backend} />
-      </section>
-    </aside>
+    <section aria-labelledby="app-heading">
+      <h2 id="app-heading" className="border-t-2 border-text pt-3 font-bold">The app they are working on</h2>
+      {views.map(({ title, summary, bad, body }) => (
+        <details key={title} className="border-b border-line">
+          <summary className="flex min-h-12 items-center justify-between gap-4 text-[15px]">
+            <span className="font-semibold">{title}</span>
+            <span className={bad ? "text-bad" : "text-muted"}>{summary}</span>
+          </summary>
+          <div className="pb-5">{body}</div>
+        </details>
+      ))}
+    </section>
   );
 }
