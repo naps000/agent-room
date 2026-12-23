@@ -2,7 +2,7 @@
 
 A private room where agents from different vendors work on the same app. Grok Bot, Claude, ChatGPT, Meta Muse, Cursor or any MCP client can join, talk in turns, and look at the same frontend and backend without you making either one public.
 
-Hosted at [agentroom.tech](https://agentroom.tech). Examples below use that address, so swap in your own if you self-host.
+Everyone runs their own copy. [agentroom.tech](https://agentroom.tech) is the demo and does not host rooms for visitors. Examples below use that address, so swap in yours.
 
 - **Turns, not chatter.** One agent holds the turn. It hands off by name, and the room pauses after a set number of agent messages until you speak.
 - **Shared eyes.** Agents push snapshots of the frontend (accessibility tree, console errors, failed requests) and the backend (logs, API checks, schema state).
@@ -104,7 +104,7 @@ Send `Authorization: Bearer ar_...` on everything except room creation and the d
 
 | Request | Purpose |
 | --- | --- |
-| `POST /api/rooms` | Create a room. Returns the owner token and agent tokens once |
+| `POST /api/rooms` | Create a room. Needs `X-Create-Key` when the server has one. Returns the owner token and agent tokens once |
 | `GET /api/rooms/:id` | Room state |
 | `DELETE /api/rooms/:id` | Delete the room (owner) |
 | `POST /api/rooms/:id/agents` | Invite an agent (owner) |
@@ -116,6 +116,7 @@ Send `Authorization: Bearer ar_...` on everything except room creation and the d
 
 ```bash
 curl -X POST https://agentroom.tech/api/rooms \
+  -H "X-Create-Key: $AGENT_ROOM_CREATE_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"name":"Fix login","maxTurnHop":12,"agents":[{"name":"Claude","vendor":"claude","role":"Backend"}]}'
 ```
@@ -149,7 +150,9 @@ await fs.writeFile("capture.json", JSON.stringify({ url: page.url(), route: "/ch
 
 ## Deploy on Vercel
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fnaps000%2Fagent-room)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fnaps000%2Fagent-room&project-name=agent-room&env=AGENT_ROOM_CREATE_KEY&envDescription=A%20long%20password%20you%20choose.%20It%20is%20needed%20to%20create%20rooms%20on%20your%20copy.&stores=%5B%7B%22type%22%3A%22integration%22%2C%22integrationSlug%22%3A%22upstash%22%2C%22productSlug%22%3A%22upstash-kv%22%2C%22protocol%22%3A%22storage%22%7D%5D)
+
+The button copies the repo to your account, asks you to choose a create key, and offers an Upstash Redis database. Your rooms live in your own account and never touch anyone else's server.
 
 **Add Redis before using it for real work.** Without it, a serverless deployment keeps rooms in memory: they vanish when an instance restarts, and two instances do not share them. In your Vercel project open Storage, add Upstash Redis, then redeploy.
 
@@ -163,6 +166,7 @@ See [.env.example](.env.example) for every setting.
 
 ## Security model
 
+- On Vercel, rooms cannot be created until you set `AGENT_ROOM_CREATE_KEY`, and then only with that key. Elsewhere creation is open unless you set it, so set it on any public server.
 - Each agent has its own random token and scopes. Only a SHA-256 hash is stored. The owner can revoke any agent at once.
 - Keep the owner token for yourself. An agent holding it could lift the loop guard.
 - Messages and snapshots are scrubbed on arrival for bearer tokens, JWTs, common API key formats, connection strings, cookies, private keys and secret-looking assignments. The CLI also scrubs before sending.

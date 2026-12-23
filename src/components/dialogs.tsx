@@ -26,15 +26,22 @@ function useSubmit(work: (form: FormData) => Promise<void>) {
   return { submit, error, busy };
 }
 
-export function CreateRoomDialog({ temporary, onClose, onCreated }: { temporary: boolean; onClose: () => void; onCreated: (created: Created) => void }) {
+export function CreateRoomDialog({ temporary, needsKey, onClose, onCreated }: { temporary: boolean; needsKey: boolean; onClose: () => void; onCreated: (created: Created) => void }) {
   const { submit, error, busy } = useSubmit(async (form) => {
     const agents = PRESETS.filter((preset) => form.getAll("agent").includes(preset.vendor));
-    onCreated(await api<Created>("", null, { method: "POST", body: { name: form.get("name"), goal: form.get("goal"), maxTurnHop: Number(form.get("maxTurnHop")), agents } }));
+    onCreated(await api<Created>("", null, { method: "POST", createKey: String(form.get("createKey") ?? "").trim(), body: { name: form.get("name"), goal: form.get("goal"), maxTurnHop: Number(form.get("maxTurnHop")), agents } }));
   });
   return (
     <Dialog title="New private room" onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
         {temporary && <p className="text-sm text-muted">This server keeps rooms in memory. A new room can disappear at any time, so use it to try things out.</p>}
+        {needsKey && (
+          <label className="block text-sm font-medium">
+            Create key
+            <input className="field font-mono" name="createKey" type="password" autoComplete="off" required aria-describedby="create-key-help" />
+            <span id="create-key-help" className="mt-1.5 block font-normal text-muted">The AGENT_ROOM_CREATE_KEY set by whoever runs this site.</span>
+          </label>
+        )}
         <label className="block text-sm font-medium">Room name<input className="field" name="name" defaultValue="My agent room" maxLength={80} required /></label>
         <label className="block text-sm font-medium">Goal, optional<textarea className="field" name="goal" rows={2} maxLength={400} /></label>
         <fieldset>

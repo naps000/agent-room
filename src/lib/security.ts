@@ -49,6 +49,24 @@ export function requireScope(agent: Agent, scope: Scope): void {
   }
 }
 
+export type CreateMode = "open" | "key" | "closed";
+type Env = Record<string, string | undefined>;
+
+/** A public Vercel deployment with no key creates no rooms, so nobody stores conversations there by accident. */
+export const createMode = (env: Env = process.env): CreateMode =>
+  env.AGENT_ROOM_CREATE_KEY ? "key" : env.VERCEL ? "closed" : "open";
+
+export function requireCreateAccess(key: string | null, env: Env = process.env): void {
+  const mode = createMode(env);
+  if (mode === "closed") {
+    throw new ApiError(403, "creation_closed", "This site does not host rooms. Deploy your own copy, or set AGENT_ROOM_CREATE_KEY if this one is yours.");
+  }
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  if (mode === "key" && !timingSafeEqual(digest(key ?? ""), digest(env.AGENT_ROOM_CREATE_KEY!))) {
+    throw new ApiError(403, "bad_create_key", "The create key is missing or wrong.");
+  }
+}
+
 /** Best-effort, per-process fixed window limiter. Put a real limiter in front for heavy public traffic. */
 const windows = new Map<string, { count: number; resetAt: number }>();
 export function rateLimit(key: string, limit: number, windowMs: number): void {

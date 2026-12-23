@@ -7,7 +7,7 @@ import { DEMO_ROOM_ID, DEMO_TOKEN } from "#lib/demo.ts";
 import {
   createRoom, deleteRoom, getSnapshot, inviteAgent, listMessages, listSnapshots, postMessage, pushSnapshot, revokeAgent, roomView, waitForTurn,
 } from "#lib/rooms.ts";
-import { ApiError } from "#lib/security.ts";
+import { ApiError, createMode, requireCreateAccess } from "#lib/security.ts";
 import { FileStore, MemoryStore, RedisStore, createStore, getStore, type RoomStore } from "#lib/store.ts";
 
 const shared = globalThis as typeof globalThis & { __agentRoomStore?: RoomStore };
@@ -222,4 +222,13 @@ test("the file store version changes on every write", async () => {
   const before = await store.version(id);
   await store.update(id, (item) => { item.name = "Changed"; });
   assert.notEqual(await store.version(id), before);
+});
+
+test("room creation is closed on Vercel without a key and gated with one", () => {
+  assert.deepEqual([createMode({}), createMode({ VERCEL: "1" }), createMode({ VERCEL: "1", AGENT_ROOM_CREATE_KEY: "k" })], ["open", "closed", "key"]);
+  requireCreateAccess(null, {});
+  assert.throws(() => requireCreateAccess("anything", { VERCEL: "1" }), code("creation_closed"));
+  const env = { AGENT_ROOM_CREATE_KEY: "right" };
+  for (const key of [null, "", "wrong"]) assert.throws(() => requireCreateAccess(key, env), code("bad_create_key"));
+  requireCreateAccess("right", env);
 });

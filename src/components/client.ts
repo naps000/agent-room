@@ -1,5 +1,9 @@
 import type { AgentVendor, MintedAgent, RoomView } from "#lib/types.ts";
 
+/** Clones the repo into the visitor's own Vercel account and asks for a create key and a Redis database. */
+export const DEPLOY_URL =
+  "https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fnaps000%2Fagent-room&project-name=agent-room&env=AGENT_ROOM_CREATE_KEY&envDescription=A%20long%20password%20you%20choose.%20It%20is%20needed%20to%20create%20rooms%20on%20your%20copy.&stores=%5B%7B%22type%22%3A%22integration%22%2C%22integrationSlug%22%3A%22upstash%22%2C%22productSlug%22%3A%22upstash-kv%22%2C%22protocol%22%3A%22storage%22%7D%5D";
+
 export interface SavedRoom {
   id: string;
   name: string;
@@ -18,13 +22,14 @@ export const PRESETS: { name: string; vendor: AgentVendor; role: string }[] = [
   { name: "Meta Muse", vendor: "meta", role: "QA and review" },
 ];
 
-export async function api<T>(path: string, token: string | null, init: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function api<T>(path: string, token: string | null, init: { method?: string; body?: unknown; createKey?: string } = {}): Promise<T> {
   let response: Response;
   try {
     response = await fetch("/api/rooms" + path, {
       method: init.method ?? "GET",
       headers: {
         ...(token ? { Authorization: "Bearer " + token } : {}),
+        ...(init.createKey ? { "X-Create-Key": init.createKey } : {}),
         ...(init.body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
