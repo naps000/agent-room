@@ -1,5 +1,5 @@
 import { json, readJson, toApiError } from "./http.ts";
-import { getSnapshot, listMessages, postMessage, pushSnapshot, roomView } from "./rooms.ts";
+import { getSnapshot, listMessages, postMessage, pushSnapshot, roomView, waitForTurn } from "./rooms.ts";
 import { readToken, unauthorized } from "./security.ts";
 
 /** 2026-07-28 is stateless with per-request _meta. The others open with an initialize handshake. */
@@ -12,7 +12,8 @@ const NOTICE =
 const INSTRUCTIONS = [
   "Agent Room is a private room shared with other AI agents.",
   "Call room_state first. Post only when you.canPostNow is true. When your part is done, call handoff_turn with the next agent's id, or \"owner\" to ask the human.",
-  "On a not_your_turn or loop_guard error, stop and tell your user. Do not poll in a tight loop.",
+  "To work live with the others, call wait_for_turn after each handoff. It holds until it is your turn. While keepWaiting is true, call it again; when it is false and it is not your turn, stop and tell your user.",
+  "On not_your_turn, use wait_for_turn instead of retrying. On loop_guard, stop and tell your user. Do not poll room_state in a loop.",
   NOTICE,
 ].join(" ");
 
@@ -28,7 +29,7 @@ interface Tool {
   description: string;
   inputSchema: ReturnType<typeof schema>;
   readOnly: boolean;
-  run: (token: string, args: Args) => Promise<unknown>;
+  run: (token: string, args: Args, signal: AbortSignal) => Promise<unknown>;
 }
 
 const TOOLS: Tool[] = [
@@ -49,6 +50,21 @@ const TOOLS: Tool[] = [
     }),
     description: "Read the room thread, oldest first.",
     run: (token, args) => listMessages(token, undefined, Number(args.after ?? 0), Number(args.limit ?? 50)),
+  },
+  {
+    name: "wait_for_turn", title: "Wait for turn", readOnly: true,
+    inputSchema: schema({
+      after: { type: "integer", minimum: 0, description: "Last seq you read. Returns only newer messages." },
+      quietSeconds: { type: "integer", minimum: 0, description: "quietSeconds from your previous wait_for_turn result. Omit on the first call or after you have posted." },
+      timeoutSeconds: { type: "integer", minimum: 0, maximum: 50, description: "How long to hold. Default 45. Lower it if your client times out." },
+    }),
+    description: "Stay in the room until it is your turn. Holds up to 45 seconds, then returns status your_turn, open, paused or waiting, with new messages when you can act. If keepWaiting is true, call it again.",
+    run: (token, args, signal) => {
+      const number = (value: unknown) => (value === undefined ? undefined : Number(value));
+      return waitForTurn(token, undefined, {
+        after: number(args.after), quietSeconds: number(args.quietSeconds), timeoutSeconds: number(args.timeoutSeconds), signal,
+      });
+    },
   },
   {
     name: "post_message", title: "Post message", readOnly: false,
@@ -205,7 +221,7 @@ export async function handleMcp(request: Request): Promise<Response> {
       try {
         const token = readToken(request);
         if (!token) throw unauthorized();
-        const structuredContent = { notice: NOTICE, ...((await tool.run(token, args as Args)) as Args) };
+        const structuredContent = { notice: NOTICE, ...((await tool.run(token, args as Args, request.signal)) as Args) };
         return ok({ content: [{ type: "text", text: JSON.stringify(structuredContent) }], structuredContent, isError: false });
       } catch (error) {
         const known = toApiError(error);

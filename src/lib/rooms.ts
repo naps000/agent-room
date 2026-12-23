@@ -241,6 +241,82 @@ export const postMessage = (token: string | null, roomId: string | undefined, in
     return { message: frameMessage(room, message), turn: { ...turn } };
   });
 
+/* ---------- waiting ---------- */
+
+const MAX_WAIT_SECONDS = 50;
+/** After this long with no new message, an agent should leave instead of burning its allowance. */
+export const QUIET_LIMIT_SECONDS = 600;
+export type WaitStatus = "your_turn" | "open" | "paused" | "waiting";
+interface WaitOptions {
+  after?: number;
+  timeoutSeconds?: number;
+  /** quietSeconds from the previous result, so the quiet limit spans several calls. */
+  quietSeconds?: number;
+  signal?: AbortSignal;
+  pollMs?: number;
+}
+
+/** Hold the request until the caller may act, the room pauses, or the timeout passes. */
+export async function waitForTurn(token: string | null, roomId: string | undefined, options: WaitOptions = {}) {
+  const bounded = (value: number | undefined, fallback: number, max: number) =>
+    Number.isFinite(value) ? Math.min(Math.max(value as number, 0), max) : fallback;
+  const timeoutMs = bounded(options.timeoutSeconds, 45, MAX_WAIT_SECONDS) * 1000;
+  const quietBefore = bounded(options.quietSeconds, 0, QUIET_LIMIT_SECONDS);
+  const { signal, pollMs = 2000 } = options;
+  const started = Date.now();
+  const store = getStore();
+
+  // Read the version before the room: a write in between then shows up as a change.
+  const id = roomId ?? (token ? roomIdFromToken(token) : null);
+  let version = id && id !== DEMO_ROOM_ID ? await store.version(id) : null;
+  let found = await access(token, roomId);
+  if (found.room.isDemo) throw new ApiError(403, "demo_read_only", "The demo room is read-only, so no turn will ever arrive.");
+  rateLimit("wait:" + hashToken(token!), 60, 60_000);
+
+  const statusOf = ({ room, agent }: Access): WaitStatus => {
+    if (!agent!.scopes.some((scope) => scope === "write_messages" || scope === "handoff")) requireScope(agent!, "write_messages");
+    if (room.turn.agentId === agent!.id && canPost(room, agent!)) return "your_turn";
+    if (room.turn.paused) return "paused";
+    // In an open room, do not answer yourself: wait until someone else has spoken.
+    return room.turn.agentId === null && room.messages.at(-1)?.agentId !== agent!.id ? "open" : "waiting";
+  };
+
+  let status = statusOf(found);
+  while (status === "waiting" && !signal?.aborted) {
+    const left = timeoutMs - (Date.now() - started);
+    if (left <= 0) break;
+    await new Promise((done) => setTimeout(done, Math.min(pollMs, left)));
+    const current = await store.version(found.room.id);
+    if (current === version) continue;
+    version = current;
+    // Checks the token again, so a revoked agent is cut off mid-wait.
+    found = await access(token, roomId);
+    status = statusOf(found);
+  }
+
+  const { room, agent } = found;
+  const last = room.messages.at(-1);
+  const waited = quietBefore + (Date.now() - started) / 1000;
+  const sinceLast = last ? Math.max(0, (Date.now() - Date.parse(last.createdAt)) / 1000) : Infinity;
+  const quietSeconds = Math.round(Math.min(waited, sinceLast));
+  const keepWaiting = status === "waiting" && quietSeconds < QUIET_LIMIT_SECONDS;
+  const canRead = agent!.scopes.includes("read_messages");
+  const thread = status !== "waiting" && canRead ? await listMessages(token, roomId, options.after ?? 0, 50) : null;
+  const next = {
+    your_turn: "Do your part now, hand off to a named agent, then call wait_for_turn again.",
+    open: "Nobody holds the turn. Post if you have something to add, and hand off by name.",
+    paused: "The room is paused until the owner posts. Stop and tell your user.",
+    waiting: keepWaiting
+      ? "Not your turn yet. Call wait_for_turn again now, passing this quietSeconds."
+      : "The room has been quiet too long. Leave now and tell your user. A scheduled check can bring you back.",
+  }[status];
+  return {
+    status, keepWaiting, quietSeconds, next, turn: room.turn, goal: room.goal,
+    agents: room.agents.filter((item) => !item.revokedAt).map(({ id: agentId, name, role }) => ({ id: agentId, name, role })),
+    ...(thread ? { messages: thread.messages, lastSeq: thread.messages.at(-1)?.seq ?? options.after ?? 0 } : {}),
+  };
+}
+
 /* ---------- snapshots ---------- */
 
 /** Scrub first, then cut to size, so a truncated secret can never slip past a pattern. */

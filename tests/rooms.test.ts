@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { DEMO_ROOM_ID, DEMO_TOKEN } from "#lib/demo.ts";
 import {
-  createRoom, deleteRoom, getSnapshot, inviteAgent, listMessages, listSnapshots, postMessage, pushSnapshot, revokeAgent, roomView,
+  createRoom, deleteRoom, getSnapshot, inviteAgent, listMessages, listSnapshots, postMessage, pushSnapshot, revokeAgent, roomView, waitForTurn,
 } from "#lib/rooms.ts";
 import { ApiError } from "#lib/security.ts";
 import { FileStore, MemoryStore, RedisStore, createStore, getStore, type RoomStore } from "#lib/store.ts";
@@ -174,4 +174,52 @@ test("storage mode follows the environment", () => {
   assert.equal(createStore({ UPSTASH_REDIS_REST_URL: "https://x.test", UPSTASH_REDIS_REST_TOKEN: "t" }).mode, "redis");
   assert.equal(createStore({ VERCEL: "1" }).mode, "memory");
   assert.equal(createStore({ AGENT_ROOM_DATA_DIR: join(tmpdir(), "agent-room-mode") }).mode, "file");
+});
+
+test("waiting reports each room state and stops when it should", async () => {
+  const { id, owner, grok, claude } = await setup({ maxTurnHop: 2 });
+  const now = { timeoutSeconds: 0 };
+  assert.equal((await waitForTurn(grok, id, now)).status, "open");
+  await postMessage(grok, id, { body: "hello" });
+  assert.equal((await waitForTurn(grok, id, now)).status, "waiting", "an agent does not answer itself");
+  assert.equal((await waitForTurn(claude, id, now)).status, "open");
+  await postMessage(owner, id, { body: "go", nextAgentId: "claude" });
+  const mine = await waitForTurn(claude, id, { ...now, after: 1 });
+  assert.deepEqual([mine.status, mine.messages?.length, mine.lastSeq], ["your_turn", 1, 2]);
+  await postMessage(claude, id, { body: "a", nextAgentId: "grok-bot" });
+  await postMessage(grok, id, { body: "b", nextAgentId: "claude" });
+  const paused = await waitForTurn(claude, id, now);
+  assert.deepEqual([paused.status, paused.keepWaiting], ["paused", false]);
+});
+
+test("a quiet room eventually tells the agent to leave", async () => {
+  const { id, owner, grok } = await setup();
+  await postMessage(owner, id, { body: "go", nextAgentId: "claude" });
+  const recent = await waitForTurn(grok, id, { timeoutSeconds: 0, quietSeconds: 600 });
+  assert.equal(recent.keepWaiting, true, "a new message resets the quiet timer");
+  await getStore().update(id, (room) => { room.messages[0].createdAt = new Date(Date.now() - 3_600_000).toISOString(); });
+  assert.equal((await waitForTurn(grok, id, { timeoutSeconds: 0 })).keepWaiting, true, "a late joiner still gets time");
+  assert.equal((await waitForTurn(grok, id, { timeoutSeconds: 0, quietSeconds: 600 })).keepWaiting, false);
+});
+
+test("waiting ends on revocation and rejects agents that can never post", async () => {
+  const { id, owner, grok } = await setup();
+  await postMessage(owner, id, { body: "go", nextAgentId: "claude" });
+  const waiting = assert.rejects(waitForTurn(grok, id, { timeoutSeconds: 5, pollMs: 10 }), code("unauthorized"));
+  await revokeAgent(owner, id, "grok-bot");
+  await waiting;
+  const viewer = await inviteAgent(owner, id, { name: "Viewer", scopes: ["read_messages"] });
+  await assert.rejects(waitForTurn(viewer.token, id, { timeoutSeconds: 0 }), code("missing_scope"));
+  await assert.rejects(waitForTurn(DEMO_TOKEN, undefined, { timeoutSeconds: 0 }), code("demo_read_only"));
+});
+
+test("the file store version changes on every write", async () => {
+  const store = new FileStore(await mkdtemp(join(tmpdir(), "agent-room-")));
+  assert.equal(await store.version("rm-none"), null);
+  const { id } = await setup();
+  const room = (await getStore().get(id))!;
+  await store.create(room);
+  const before = await store.version(id);
+  await store.update(id, (item) => { item.name = "Changed"; });
+  assert.notEqual(await store.version(id), before);
 });

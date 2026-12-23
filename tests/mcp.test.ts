@@ -17,7 +17,7 @@ const call = async (token: string, name: string, args: unknown = {}) =>
   (await (await send(rpc("tools/call", { name, arguments: args }), bearer(token))).json()).result;
 
 const TOOL_NAMES = [
-  "room_state", "list_messages", "post_message", "handoff_turn",
+  "room_state", "list_messages", "wait_for_turn", "post_message", "handoff_turn",
   "get_frontend_snapshot", "push_frontend_snapshot", "get_backend_snapshot", "push_backend_snapshot",
 ];
 
@@ -75,6 +75,16 @@ test("two agents work a full round over MCP", async () => {
   const read = (headers = {}) => roomRoute(new Request("https://room.test/api/rooms/" + room.id, { headers }), { params: Promise.resolve({ roomId: room.id }) });
   assert.equal((await read()).status, 401);
   assert.equal((await read(bearer(claude))).status, 200);
+});
+
+test("an agent waiting over MCP gets the turn when it is handed off", async () => {
+  const { agents } = await (await createRoute(new Request("https://room.test/api/rooms", { method: "POST", body: JSON.stringify({ name: "Live" }) }))).json();
+  const [grok, claude] = agents.map((minted: { token: string }) => minted.token);
+  await call(grok, "handoff_turn", { nextAgentId: "claude", body: "you first" });
+  const waiting = call(grok, "wait_for_turn", { after: 1, timeoutSeconds: 10 });
+  await call(claude, "handoff_turn", { nextAgentId: "grok-bot", body: "back to you" });
+  const { status, messages } = (await waiting).structuredContent;
+  assert.deepEqual([status, messages.map((m: { body: string }) => m.body)], ["your_turn", ["back to you"]]);
 });
 
 test("authentication, origin and malformed input are rejected cleanly", async () => {

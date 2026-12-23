@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { accessSync, constants, mkdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
@@ -8,6 +8,8 @@ import type { Room, StorageMode } from "./types.ts";
 export interface RoomStore {
   readonly mode: StorageMode;
   get(id: string): Promise<Room | null>;
+  /** Changes on every write. Lets a waiting agent poll without loading the whole room. */
+  version(id: string): Promise<string | null>;
   create(room: Room): Promise<void>;
   /** Atomic read-modify-write. A throw inside the mutator aborts without saving. */
   update<T>(id: string, mutate: (room: Room) => T): Promise<T | null>;
@@ -39,6 +41,9 @@ export class MemoryStore implements RoomStore {
   }
   async get(id: string) {
     return this.read(id);
+  }
+  async version(id: string) {
+    return this.rooms.get(id) ?? null;
   }
   async create(room: Room) {
     this.rooms.set(room.id, serialize(room));
@@ -86,6 +91,16 @@ export class FileStore implements RoomStore {
   async get(id: string) {
     try {
       return JSON.parse(await readFile(this.path(id), "utf8")) as Room;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  }
+  async version(id: string) {
+    try {
+      // Every write renames a new file into place, so the inode and time identify it.
+      const { ino, mtimeMs } = await stat(this.path(id));
+      return ino + ":" + mtimeMs;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;
@@ -153,6 +168,10 @@ export class RedisStore implements RoomStore {
   }
   async get(id: string) {
     return (await this.load(id))?.room ?? null;
+  }
+  async version(id: string) {
+    const version = await this.command(["HGET", this.key(id), "v"]);
+    return version ? String(version) : null;
   }
   async create(room: Room) {
     if (!(await this.save("", room))) throw new ApiError(409, "conflict", "Room already exists.");
