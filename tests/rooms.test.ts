@@ -7,7 +7,9 @@ import { DEMO_ROOM_ID, DEMO_TOKEN } from "#lib/demo.ts";
 import {
   createRoom, deleteRoom, getSnapshot, inviteAgent, listMessages, listSnapshots, postMessage, pushSnapshot, revokeAgent, roomView, waitForTurn,
 } from "#lib/rooms.ts";
-import { ApiError, createMode, requireCreateAccess } from "#lib/security.ts";
+import { ApiError, requiresAdminKey } from "#lib/security.ts";
+import { POST as createRoomRoute } from "../src/app/api/rooms/route.ts";
+import { GET as configRoute } from "../src/app/api/rooms/config/route.ts";
 import { FileStore, MemoryStore, RedisStore, createStore, getStore, type RoomStore } from "#lib/store.ts";
 
 const shared = globalThis as typeof globalThis & { __agentRoomStore?: RoomStore };
@@ -224,11 +226,51 @@ test("the file store version changes on every write", async () => {
   assert.notEqual(await store.version(id), before);
 });
 
-test("room creation is closed on Vercel without a key and gated with one", () => {
-  assert.deepEqual([createMode({}), createMode({ VERCEL: "1" }), createMode({ VERCEL: "1", AGENT_ROOM_CREATE_KEY: "k" })], ["open", "closed", "key"]);
-  requireCreateAccess(null, {});
-  assert.throws(() => requireCreateAccess("anything", { VERCEL: "1" }), code("creation_closed"));
-  const env = { AGENT_ROOM_CREATE_KEY: "right" };
-  for (const key of [null, "", "wrong"]) assert.throws(() => requireCreateAccess(key, env), code("bad_create_key"));
-  requireCreateAccess("right", env);
+const postRoom = (headers: Record<string, string> = {}, extra: Record<string, unknown> = {}) =>
+  createRoomRoute(new Request("http://localhost/api/rooms", {
+    method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ name: "Gate test", ...extra }),
+  }));
+
+async function withAdminKey(value: string | undefined, work: () => Promise<void>) {
+  const before = process.env.AGENT_ROOM_ADMIN_KEY;
+  if (value === undefined) delete process.env.AGENT_ROOM_ADMIN_KEY;
+  else process.env.AGENT_ROOM_ADMIN_KEY = value;
+  try { await work(); } finally {
+    if (before === undefined) delete process.env.AGENT_ROOM_ADMIN_KEY;
+    else process.env.AGENT_ROOM_ADMIN_KEY = before;
+  }
+}
+
+test("room creation is open when AGENT_ROOM_ADMIN_KEY is unset or empty", async () => {
+  assert.equal(requiresAdminKey({}), false);
+  assert.equal(requiresAdminKey({ AGENT_ROOM_ADMIN_KEY: "  " }), false);
+  assert.equal(requiresAdminKey({ VERCEL: "1" }), false);
+  for (const value of [undefined, ""]) {
+    await withAdminKey(value, async () => {
+      assert.equal((await postRoom()).status, 201);
+      assert.deepEqual(await (await configRoute()).json(), { requiresAdminKey: false });
+    });
+  }
+});
+
+test("room creation returns 403 when the admin key is set and missing or wrong", async () => {
+  await withAdminKey("correct-horse", async () => {
+    for (const headers of [{}, { "x-admin-key": "wrong" }] as Record<string, string>[]) {
+      const response = await postRoom(headers);
+      assert.equal(response.status, 403);
+      const data = await response.json();
+      assert.equal(data.error.message, "Room creation is restricted on this hosted instance. Enter the admin key or deploy your own copy.");
+    }
+    assert.equal((await postRoom({}, { adminKey: "wrong" })).status, 403);
+    const config = await (await configRoute()).json();
+    assert.deepEqual(config, { requiresAdminKey: true });
+    assert.ok(!JSON.stringify(config).includes("correct-horse"));
+  });
+});
+
+test("room creation succeeds with the matching admin key in the header or body", async () => {
+  await withAdminKey("correct-horse", async () => {
+    assert.equal((await postRoom({ "x-admin-key": "correct-horse" })).status, 201);
+    assert.equal((await postRoom({}, { adminKey: "correct-horse" })).status, 201);
+  });
 });

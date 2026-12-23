@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { AGENT_SCOPES, VENDORS, type AgentScope, type AgentVendor, type MintedAgent, type RoomView } from "#lib/types.ts";
-import { PRESETS, VENDOR_LABELS, api, snippets, type Created, type SavedRoom } from "./client.ts";
+import { DEPLOY_URL, PRESETS, VENDOR_LABELS, api, snippets, type Created, type SavedRoom } from "./client.ts";
 import { CopyBlock, Dialog, ErrorText } from "./ui.tsx";
 
 type SubmitEvent = React.SubmitEvent<HTMLFormElement>;
@@ -29,7 +29,7 @@ function useSubmit(work: (form: FormData) => Promise<void>) {
 export function CreateRoomDialog({ temporary, needsKey, onClose, onCreated }: { temporary: boolean; needsKey: boolean; onClose: () => void; onCreated: (created: Created) => void }) {
   const { submit, error, busy } = useSubmit(async (form) => {
     const agents = PRESETS.filter((preset) => form.getAll("agent").includes(preset.vendor));
-    onCreated(await api<Created>("", null, { method: "POST", createKey: String(form.get("createKey") ?? "").trim(), body: { name: form.get("name"), goal: form.get("goal"), maxTurnHop: Number(form.get("maxTurnHop")), agents } }));
+    onCreated(await api<Created>("", null, { method: "POST", adminKey: String(form.get("adminKey") ?? "").trim(), body: { name: form.get("name"), goal: form.get("goal"), maxTurnHop: Number(form.get("maxTurnHop")), agents } }));
   });
   return (
     <Dialog title="New private room" onClose={onClose}>
@@ -37,9 +37,12 @@ export function CreateRoomDialog({ temporary, needsKey, onClose, onCreated }: { 
         {temporary && <p className="text-sm text-muted">This server keeps rooms in memory. A new room can disappear at any time, so use it to try things out.</p>}
         {needsKey && (
           <label className="block text-sm font-medium">
-            Create key
-            <input className="field font-mono" name="createKey" type="password" autoComplete="off" required aria-describedby="create-key-help" />
-            <span id="create-key-help" className="mt-1.5 block font-normal text-muted">The AGENT_ROOM_CREATE_KEY set by whoever runs this site.</span>
+            Admin creation key
+            <input className="field font-mono" name="adminKey" type="password" autoComplete="off" aria-describedby="admin-key-help" />
+            <span id="admin-key-help" className="mt-1.5 block font-normal text-muted">
+              Room creation is restricted on this hosted instance.{" "}
+              <a className="underline" href={DEPLOY_URL}>Deploy your own copy</a> to create rooms freely.
+            </span>
           </label>
         )}
         <label className="block text-sm font-medium">Room name<input className="field" name="name" defaultValue="My agent room" maxLength={80} required /></label>

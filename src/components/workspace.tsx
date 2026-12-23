@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { CreateMode } from "#lib/security.ts";
 import type { MintedAgent, RoomView } from "#lib/types.ts";
 import { DEPLOY_URL, api, savedRooms, type SavedRoom } from "./client.ts";
 import { ConnectDrawer, CreateRoomDialog, OpenRoomDialog } from "./dialogs.tsx";
@@ -16,7 +15,7 @@ const STORAGE = {
   redis: "Storage: Redis",
 } as const;
 
-export function Workspace({ demo, demoToken, createMode }: { demo: RoomView; demoToken: string; createMode: CreateMode }) {
+export function Workspace({ demo, demoToken, requiresAdminKey }: { demo: RoomView; demoToken: string; requiresAdminKey: boolean }) {
   const saved = useSyncExternalStore(savedRooms.subscribe, savedRooms.get, savedRooms.getServer);
   const [selectedId, setSelectedId] = useState(demo.id);
   const [loaded, setLoaded] = useState<RoomView | null>(null);
@@ -110,10 +109,8 @@ export function Workspace({ demo, demoToken, createMode }: { demo: RoomView; dem
         <div className="flex flex-wrap items-center gap-2">
           <a className="btn" href={REPO}>GitHub</a>
           <button type="button" className="btn" onClick={() => setDialog("connect")} disabled={!room}>Connect an agent</button>
-          {createMode !== "closed" && (
-            <button type="button" className={createMode === "open" ? "btn btn-primary" : "btn"} onClick={() => setDialog("create")}>New private room</button>
-          )}
-          {createMode !== "open" && <a className="btn btn-primary" href={DEPLOY_URL}>Deploy your own</a>}
+          <button type="button" className={requiresAdminKey ? "btn" : "btn btn-primary"} onClick={() => setDialog("create")}>New private room</button>
+          {requiresAdminKey && <a className="btn btn-primary" href={DEPLOY_URL}>Deploy your own</a>}
         </div>
       </header>
       <p aria-live="polite" className="sr-only">{announcement}</p>
@@ -218,7 +215,7 @@ export function Workspace({ demo, demoToken, createMode }: { demo: RoomView; dem
       {dialog === "create" && (
         <CreateRoomDialog
           temporary={demo.storage === "memory"}
-          needsKey={createMode === "key"}
+          needsKey={requiresAdminKey}
           onClose={() => setDialog(null)}
           onCreated={(created) => {
             setMinted((all) => ({ ...all, [created.room.id]: created.agents }));

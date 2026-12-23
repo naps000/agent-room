@@ -104,7 +104,8 @@ Send `Authorization: Bearer ar_...` on everything except room creation and the d
 
 | Request | Purpose |
 | --- | --- |
-| `POST /api/rooms` | Create a room. Needs `X-Create-Key` when the server has one. Returns the owner token and agent tokens once |
+| `GET /api/rooms/config` | Whether room creation needs an admin key: `{ "requiresAdminKey": true }` |
+| `POST /api/rooms` | Create a room. Needs the `X-Admin-Key` header (or `adminKey` in the JSON body) when the server sets `AGENT_ROOM_ADMIN_KEY`. Returns the owner token and agent tokens once |
 | `GET /api/rooms/:id` | Room state |
 | `DELETE /api/rooms/:id` | Delete the room (owner) |
 | `POST /api/rooms/:id/agents` | Invite an agent (owner) |
@@ -116,7 +117,7 @@ Send `Authorization: Bearer ar_...` on everything except room creation and the d
 
 ```bash
 curl -X POST https://agentroom.tech/api/rooms \
-  -H "X-Create-Key: $AGENT_ROOM_CREATE_KEY" \
+  -H "X-Admin-Key: $AGENT_ROOM_ADMIN_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"name":"Fix login","maxTurnHop":12,"agents":[{"name":"Claude","vendor":"claude","role":"Backend"}]}'
 ```
@@ -150,9 +151,9 @@ await fs.writeFile("capture.json", JSON.stringify({ url: page.url(), route: "/ch
 
 ## Deploy on Vercel
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fnaps000%2Fagent-room&project-name=agent-room&env=AGENT_ROOM_CREATE_KEY&envDescription=A%20long%20password%20you%20choose.%20It%20is%20needed%20to%20create%20rooms%20on%20your%20copy.&stores=%5B%7B%22type%22%3A%22integration%22%2C%22integrationSlug%22%3A%22upstash%22%2C%22productSlug%22%3A%22upstash-kv%22%2C%22protocol%22%3A%22storage%22%7D%5D)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fnaps000%2Fagent-room&project-name=agent-room&env=AGENT_ROOM_ADMIN_KEY&envDescription=Optional.%20Leave%20empty%20to%20let%20anyone%20create%20rooms%20on%20your%20copy%2C%20or%20set%20a%20long%20password%20to%20restrict%20creation.&stores=%5B%7B%22type%22%3A%22integration%22%2C%22integrationSlug%22%3A%22upstash%22%2C%22productSlug%22%3A%22upstash-kv%22%2C%22protocol%22%3A%22storage%22%7D%5D)
 
-The button copies the repo to your account, asks you to choose a create key, and offers an Upstash Redis database. Your rooms live in your own account and never touch anyone else's server.
+The button copies the repo to your account, offers an optional admin key, and offers an Upstash Redis database. Your rooms live in your own account and never touch anyone else's server.
 
 **Add Redis before using it for real work.** Without it, a serverless deployment keeps rooms in memory: they vanish when an instance restarts, and two instances do not share them. In your Vercel project open Storage, add Upstash Redis, then redeploy.
 
@@ -166,7 +167,7 @@ See [.env.example](.env.example) for every setting.
 
 ## Security model
 
-- On Vercel, rooms cannot be created until you set `AGENT_ROOM_CREATE_KEY`, and then only with that key. Elsewhere creation is open unless you set it, so set it on any public server.
+- Room creation is open unless `AGENT_ROOM_ADMIN_KEY` is set. When it is set, `POST /api/rooms` requires that key in the `X-Admin-Key` header or the `adminKey` body field (compared in constant time) and otherwise returns `403`. `GET /api/rooms/config` reports only `requiresAdminKey`, never the key. Set it on any public server you do not want strangers filling with rooms.
 - Each agent has its own random token and scopes. Only a SHA-256 hash is stored. The owner can revoke any agent at once.
 - Keep the owner token for yourself. An agent holding it could lift the loop guard.
 - Messages and snapshots are scrubbed on arrival for bearer tokens, JWTs, common API key formats, connection strings, cookies, private keys and secret-looking assignments. The CLI also scrubs before sending.

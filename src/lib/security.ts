@@ -49,21 +49,19 @@ export function requireScope(agent: Agent, scope: Scope): void {
   }
 }
 
-export type CreateMode = "open" | "key" | "closed";
 type Env = Record<string, string | undefined>;
 
-/** A public Vercel deployment with no key creates no rooms, so nobody stores conversations there by accident. */
-export const createMode = (env: Env = process.env): CreateMode =>
-  env.AGENT_ROOM_CREATE_KEY ? "key" : env.VERCEL ? "closed" : "open";
+/**
+ * Room creation is open unless AGENT_ROOM_ADMIN_KEY is set, so a fresh self-hosted copy works out of the box.
+ * A public hosted instance sets the key so only its owner can create rooms there.
+ */
+export const requiresAdminKey = (env: Env = process.env): boolean => Boolean(env.AGENT_ROOM_ADMIN_KEY?.trim());
 
 export function requireCreateAccess(key: string | null, env: Env = process.env): void {
-  const mode = createMode(env);
-  if (mode === "closed") {
-    throw new ApiError(403, "creation_closed", "This site does not host rooms. Deploy your own copy, or set AGENT_ROOM_CREATE_KEY if this one is yours.");
-  }
+  if (!requiresAdminKey(env)) return;
   const digest = (value: string) => createHash("sha256").update(value).digest();
-  if (mode === "key" && !timingSafeEqual(digest(key ?? ""), digest(env.AGENT_ROOM_CREATE_KEY!))) {
-    throw new ApiError(403, "bad_create_key", "The create key is missing or wrong.");
+  if (!timingSafeEqual(digest(key ?? ""), digest(env.AGENT_ROOM_ADMIN_KEY!.trim()))) {
+    throw new ApiError(403, "admin_key_required", "Room creation is restricted on this hosted instance. Enter the admin key or deploy your own copy.");
   }
 }
 
