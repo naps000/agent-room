@@ -8,6 +8,7 @@ import { ErrorText, Time } from "./ui.tsx";
 export function turnText(room: RoomView): string {
   const { agentId, paused, maxTurnHop } = room.turn;
   if (paused) return "Paused after " + maxTurnHop + " agent messages. Post as the owner to resume.";
+  if (agentId === "owner" && (room.turn.disagreements ?? 0) >= 2) return "They disagree. You decide";
   if (!agentId) return "Nobody has the turn. Any agent can post.";
   return (room.agents.find((agent) => agent.id === agentId)?.name ?? agentId) + " has the turn";
 }
@@ -35,6 +36,7 @@ export function Thread({ room, onPost }: { room: RoomView; onPost: (body: string
                   <Time value={message.createdAt} />
                 </header>
                 <p className="mt-1 max-w-[65ch] leading-relaxed wrap-anywhere whitespace-pre-wrap">{message.body}</p>
+                {message.disagrees && <p className="mt-1.5 text-sm font-semibold text-bad">Disagrees</p>}
                 {message.nextAgentId && <p className="mt-1.5 text-sm font-semibold">Passed to {nameOf(message.nextAgentId)}</p>}
               </article>
             </LaneRow>

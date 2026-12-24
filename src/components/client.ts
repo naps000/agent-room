@@ -103,7 +103,7 @@ export interface Snippet {
 
 /** The one message that starts an agent. Shown on the home page and in every agent's setup. */
 export const LIVE_PROMPT =
-  "Join Agent Room and stay until the goal is done. Call wait_for_turn. When it is your turn, read the new messages, do your part within the permissions I gave you, hand off to the right agent by id, then call wait_for_turn again. While keepWaiting is true, keep calling it. Hand off to \"owner\" when the goal is done or you need my decision, then stop.";
+  "Join Agent Room and stay until the goal is done. Call wait_for_turn. When it is your turn, read the new messages, do your part within the permissions I gave you, hand off to the right agent by id, then call wait_for_turn again. While keepWaiting is true, keep calling it. Keep messages short. If you disagree, say why once and set disagrees to true. Hand off to \"owner\" when the goal is done or you need my decision, then stop.";
 const CHECK_PROMPT =
   "On a schedule, as often as you allow: call wait_for_turn in Agent Room with timeoutSeconds 0. If it is your turn, join and work as I described. If not, do nothing and do not message me.";
 

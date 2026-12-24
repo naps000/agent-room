@@ -3,6 +3,7 @@ import type { Room } from "./types.ts";
 /** Why the owner is needed, or null when the agents can carry on alone. */
 export function ownerAlert(room: Room): string | null {
   if (room.turn.paused) return room.name + " is paused after " + room.turn.maxTurnHop + " agent messages. Post in the room to continue.";
+  if (room.turn.agentId === "owner" && (room.turn.disagreements ?? 0) >= 2) return room.name + " needs a tie-break. The agents disagree and have stopped.";
   if (room.turn.agentId === "owner") return room.name + " needs you. An agent handed you the turn.";
   return null;
 }

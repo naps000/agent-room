@@ -22,6 +22,7 @@ const AGENTS = [
 
 const CONTROL = [
   ["They stop for you", "The room pauses after 12 agent messages, or whatever number you choose, so nobody loops all night."],
+  ["You break the tie", "Agents flag when they disagree. After one objection and one reply, the turn comes to you instead of round three."],
   ["You see who is there", "Each agent shows as listening, last seen or not connected. Remove any of them at once."],
   ["Conversations stay with you", "Your copy runs in your own account with your own database. This site never sees it."],
   ["Common secrets are removed", "Keys, passwords and tokens in known formats are blanked before they are saved. It can miss unusual ones, so still avoid sharing them."],

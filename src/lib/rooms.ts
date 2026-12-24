@@ -216,6 +216,9 @@ export async function listMessages(token: string | null, roomId: string | undefi
  * Post a message. Every agent message spends one hop; at maxTurnHop the room
  * pauses until the owner posts, which is what stops two agents looping forever.
  */
+/** One objection and one reply. After that the owner decides, so agents cannot argue at the owner's expense. */
+export const MAX_DISAGREEMENTS = 2;
+
 export const postMessage = (token: string | null, roomId: string | undefined, input: unknown, kind: Message["kind"] = "message") =>
   change(token, roomId, kind === "handoff" ? "handoff" : "write_messages", (room, agent) => {
     const data = asObject(input, "body");
@@ -230,7 +233,7 @@ export const postMessage = (token: string | null, roomId: string | undefined, in
     const raw = typeof data.body === "string" ? data.body.trim() : "";
     if (!raw) throw new ApiError(400, "bad_request", "body must be a non-empty string.");
     if (raw.length > MAX_BODY) throw new ApiError(413, "too_large", "body is limited to " + MAX_BODY + " characters.");
-    const nextAgentId = data.nextAgentId === undefined || data.nextAgentId === null || data.nextAgentId === "" ? null : String(data.nextAgentId);
+    let nextAgentId = data.nextAgentId === undefined || data.nextAgentId === null || data.nextAgentId === "" ? null : String(data.nextAgentId);
     if (kind === "handoff" && !nextAgentId) throw new ApiError(400, "bad_request", "A handoff needs nextAgentId.");
     if (nextAgentId) {
       requireScope(agent, "handoff");
@@ -239,20 +242,26 @@ export const postMessage = (token: string | null, roomId: string | undefined, in
         throw new ApiError(400, "unknown_agent", "No active agent with id " + nextAgentId.slice(0, 60) + " in this room.");
       }
     }
+    const disagrees = !isOwner && data.disagrees === true;
     if (isOwner) {
       turn.hop = 0;
+      turn.disagreements = 0;
       turn.paused = false;
       turn.agentId = nextAgentId ?? (turn.agentId === OWNER_ID ? null : turn.agentId);
     } else {
       turn.hop += 1;
       turn.paused = turn.hop >= turn.maxTurnHop;
+      if (disagrees) {
+        turn.disagreements = (turn.disagreements ?? 0) + 1;
+        if (turn.disagreements >= MAX_DISAGREEMENTS) nextAgentId = OWNER_ID;
+      }
       turn.agentId = nextAgentId ?? turn.agentId;
     }
     room.seq += 1;
     const message: Message = {
       id: randomUUID(), seq: room.seq, kind: nextAgentId ? "handoff" : "message",
       agentId: agent.id, senderName: agent.name, senderVendor: agent.vendor, senderRole: agent.role,
-      body: scrubText(raw), nextAgentId, hop: turn.hop, createdAt: new Date().toISOString(),
+      body: scrubText(raw), nextAgentId, hop: turn.hop, ...(disagrees ? { disagrees } : {}), createdAt: new Date().toISOString(),
     };
     room.messages.push(message);
     if (room.messages.length > MAX_MESSAGES) room.messages.splice(0, room.messages.length - MAX_MESSAGES);
@@ -264,6 +273,8 @@ export const postMessage = (token: string | null, roomId: string | undefined, in
 const MAX_WAIT_SECONDS = 50;
 /** After this long with no new message, an agent should leave instead of burning its allowance. */
 export const QUIET_LIMIT_SECONDS = 600;
+/** Shorter once the owner has the turn: a person may take hours, and every repeat call costs the agent. */
+export const OWNER_WAIT_SECONDS = 120;
 export type WaitStatus = "your_turn" | "open" | "paused" | "waiting";
 interface WaitOptions {
   after?: number;
@@ -317,7 +328,7 @@ export async function waitForTurn(token: string | null, roomId: string | undefin
   const waited = quietBefore + (Date.now() - started) / 1000;
   const sinceLast = last ? Math.max(0, (Date.now() - Date.parse(last.createdAt)) / 1000) : Infinity;
   const quietSeconds = Math.round(Math.min(waited, sinceLast));
-  const keepWaiting = status === "waiting" && quietSeconds < QUIET_LIMIT_SECONDS;
+  const keepWaiting = status === "waiting" && quietSeconds < (room.turn.agentId === OWNER_ID ? OWNER_WAIT_SECONDS : QUIET_LIMIT_SECONDS);
   const canRead = agent!.scopes.includes("read_messages");
   const thread = status !== "waiting" && canRead ? await listMessages(token, roomId, options.after ?? 0, 50) : null;
   const next = {

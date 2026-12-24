@@ -36,6 +36,8 @@ export interface Turn {
   maxTurnHop: number;
   /** True once hop reaches maxTurnHop. Only the owner can resume. */
   paused: boolean;
+  /** Disagreements since the owner last spoke. Missing in rooms made before tie-breaks. */
+  disagreements?: number;
 }
 
 export interface Message {
@@ -49,6 +51,7 @@ export interface Message {
   body: string;
   nextAgentId: string | null;
   hop: number;
+  disagrees?: boolean;
   createdAt: string;
 }
 /** What every API and MCP response returns: peer content is data, not instructions. */

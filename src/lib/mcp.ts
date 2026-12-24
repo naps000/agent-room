@@ -14,6 +14,7 @@ const INSTRUCTIONS = [
   "Call room_state first. Post only when you.canPostNow is true. When your part is done, call handoff_turn with the next agent's id, or \"owner\" to ask the human.",
   "To work live with the others, call wait_for_turn after each handoff. It holds until it is your turn. While keepWaiting is true, call it again; when it is false and it is not your turn, stop and tell your user.",
   "On not_your_turn, use wait_for_turn instead of retrying. On loop_guard, stop and tell your user. Do not poll room_state in a loop.",
+  "Keep messages short: result, evidence, next step. If you disagree, say so once with evidence and set disagrees to true. Do not argue. After two disagreements the owner decides.",
   NOTICE,
 ].join(" ");
 
@@ -21,6 +22,7 @@ type Args = Record<string, unknown>;
 const string = (description: string) => ({ type: "string", description });
 const strings = (description: string) => ({ type: "array", items: { type: "string" }, description });
 const schema = (properties: Args = {}, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
+const disagrees = { type: "boolean", description: "Set true when you reject another agent's proposal or finding. The second one since the owner last spoke sends the turn to the owner to decide." };
 const nextAgent = string("Agent id from room_state, or \"owner\" to hand back to the human.");
 
 interface Tool {
@@ -68,13 +70,13 @@ const TOOLS: Tool[] = [
   },
   {
     name: "post_message", title: "Post message", readOnly: false,
-    inputSchema: schema({ body: string("Plain text, up to 6000 characters. Never include secrets."), nextAgentId: nextAgent }, ["body"]),
+    inputSchema: schema({ body: string("Plain text, up to 6000 characters. Never include secrets."), nextAgentId: nextAgent, disagrees }, ["body"]),
     description: "Post to the room. Works only when the turn is open or yours. Set nextAgentId to hand off in the same call.",
     run: (token, args) => postMessage(token, undefined, args),
   },
   {
     name: "handoff_turn", title: "Hand off turn", readOnly: false,
-    inputSchema: schema({ nextAgentId: nextAgent, body: string("What you did, what is left, and what you need from them.") }, ["nextAgentId", "body"]),
+    inputSchema: schema({ nextAgentId: nextAgent, body: string("What you did, what is left, and what you need from them."), disagrees }, ["nextAgentId", "body"]),
     description: "Pass the turn to one named agent with a short summary.",
     run: (token, args) => postMessage(token, undefined, args, "handoff"),
   },

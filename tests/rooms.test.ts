@@ -313,3 +313,21 @@ test("an agent that forgets to hand off is told to, not told to keep talking", a
   await postMessage(grok, id, { body: "done my part" });
   assert.match((await waitForTurn(grok, id, { timeoutSeconds: 0 })).next, /still hold the turn/);
 });
+
+test("a second disagreement goes to the owner, and the owner resets the count", async () => {
+  const { id, owner, grok, claude } = await setup();
+  await postMessage(owner, id, { body: "fix it", nextAgentId: "grok-bot" });
+  await postMessage(grok, id, { body: "patch the API", nextAgentId: "claude" });
+  const first = await postMessage(claude, id, { body: "no, the client", nextAgentId: "grok-bot", disagrees: true });
+  assert.equal(first.turn.agentId, "grok-bot");
+  const second = await postMessage(grok, id, { body: "no, the API", nextAgentId: "claude", disagrees: true });
+  assert.deepEqual([second.turn.agentId, second.message.nextAgentId], ["owner", "owner"]);
+  assert.match(ownerAlert((await getStore().get(id))!)!, /tie-break/);
+  await assert.rejects(postMessage(claude, id, { body: "but" }), code("not_your_turn"));
+  assert.equal((await waitForTurn(claude, id, { timeoutSeconds: 0 })).keepWaiting, true, "a quick answer is still caught");
+  await getStore().update(id, (room) => { room.messages.at(-1)!.createdAt = new Date(Date.now() - 600_000).toISOString(); });
+  assert.equal((await waitForTurn(claude, id, { timeoutSeconds: 0, quietSeconds: 130 })).keepWaiting, false, "waiting on a person is cut short");
+  const decided = await postMessage(owner, id, { body: "API", nextAgentId: "claude" });
+  assert.equal(decided.turn.disagreements, 0);
+  assert.equal((await postMessage(claude, id, { body: "hm", nextAgentId: "grok-bot", disagrees: true })).turn.agentId, "grok-bot");
+});
